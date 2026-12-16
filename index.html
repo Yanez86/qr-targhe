@@ -15,8 +15,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
-  <link rel="stylesheet" href="style.css">
-  <script type="module" src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script type="module" src="app.js?v=4"></script>
 </head>
 <body>
   <header class="topbar">
@@ -40,9 +40,6 @@
           <button class="btn big ghost" type="button" id="btn-install" hidden>Installa l'app sul telefono</button>
         </div>
       </div>
-      <p class="foot" id="home-foot" hidden>
-        <button type="button" class="linklike" id="btn-forget-op">Dimentica il codice di accesso su questo dispositivo</button>
-      </p>
     </section>
 
     <!-- RISULTATO -->
@@ -298,7 +295,7 @@
   <dialog class="dlg" id="dlg-codes">
     <div class="dlg-body">
       <h2>Codici di accesso</h2>
-      <p class="muted">Chi scansiona un QR deve inserire uno di questi codici: ognuno apre tutti i QR. Il telefono lo chiede una volta sola. Maiuscole e minuscole sono indifferenti.</p>
+      <p class="muted">Chi scansiona un QR deve inserire uno di questi codici, a ogni lettura: ognuno apre tutti i QR. Maiuscole e minuscole sono indifferenti.</p>
       <p class="codes-status" data-status></p>
       <ul class="codes" data-list></ul>
       <form class="form">

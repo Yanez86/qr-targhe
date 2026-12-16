@@ -1,14 +1,18 @@
 /* Service worker: rende l'app installabile e utilizzabile offline.
- * Tutto ciò che è dello stesso sito viene preso prima dalla rete (così gli
- * aggiornamenti arrivano subito) e dalla cache solo se la rete manca. */
+ * Tutto ciò che è dello stesso sito viene preso prima dalla rete, ricontrollando
+ * sempre il server (così gli aggiornamenti arrivano subito), e dalla cache solo
+ * se la rete manca.
+ *
+ * A ogni rilascio: aumenta ASSET_V qui e nei riferimenti ad app.js e style.css
+ * di index.html, così una pagina nuova non può mai usare il codice vecchio. */
 
-const VERSION = 'v3';
-const CACHE = `qr-targhe-${VERSION}`;
+const ASSET_V = '4';
+const CACHE = `qr-targhe-v${ASSET_V}`;
 const SHELL = [
   './',
   'index.html',
-  'app.js',
-  'style.css',
+  `app.js?v=${ASSET_V}`,
+  `style.css?v=${ASSET_V}`,
   'manifest.webmanifest',
   'icons/icon.svg',
   'icons/icon-192.png',
@@ -19,7 +23,11 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -38,17 +46,19 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname.endsWith('/data/db.json')) {
     // archivio: sempre dalla rete, copia di riserva per l'uso offline
-    event.respondWith(networkFirst(req, url.origin + url.pathname));
+    event.respondWith(networkFirst(() => fetch(req), url.origin + url.pathname));
   } else if (req.mode === 'navigate') {
-    event.respondWith(networkFirst(req, new URL('index.html', self.registration.scope).href, 4000));
+    const fresh = () => fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+      .then((res) => (res.redirected ? fetch(req) : res));
+    event.respondWith(networkFirst(fresh, new URL('index.html', self.registration.scope).href, 4000));
   } else {
-    event.respondWith(networkFirst(req, req, 4000));
+    event.respondWith(networkFirst(() => fetch(req, { cache: 'no-cache' }), req, 4000));
   }
 });
 
-async function networkFirst(req, cacheKey, timeoutMs) {
+async function networkFirst(load, cacheKey, timeoutMs) {
   const cache = await caches.open(CACHE);
-  const net = fetch(req).then((res) => {
+  const net = load().then((res) => {
     if (res.ok) cache.put(cacheKey, res.clone());
     return res;
   });

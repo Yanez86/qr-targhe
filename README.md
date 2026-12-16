@@ -67,8 +67,8 @@ Cambio della password amministratore, **codici di accesso**, **backup CSV** in c
 ### Codici di accesso per chi scansiona
 Impostazioni → **Codici di accesso → Gestisci codici**:
 - incolla uno o più codici alfanumerici, uno per riga, con una nota facoltativa dopo «;» (es. `MARIO2024;Mario Rossi`), oppure usa **Genera codice**;
-- **ogni codice abilitato apre tutti i QR**. Il telefono lo chiede una sola volta (opzione «Ricorda»). Maiuscole e minuscole sono indifferenti; spazi e trattini vengono ignorati;
-- **Revoca** toglie l'accesso a quel codice, anche sui telefoni che l'avevano memorizzato. Gli altri codici e i QR stampati continuano a funzionare;
+- **ogni codice abilitato apre tutti i QR** e viene chiesto **a ogni lettura** (non resta memorizzato sul telefono). Maiuscole e minuscole sono indifferenti; spazi e trattini vengono ignorati;
+- **Revoca** toglie l'accesso a quel codice. Gli altri codici e i QR stampati continuano a funzionare;
 - senza codici abilitati chiunque scansioni un QR ne vede il PIN.
 
 ---

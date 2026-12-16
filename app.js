@@ -16,8 +16,8 @@ const DB_PATH = 'data/db.json';
 const KDF_ITER = 600000;
 const LS_GH = 'qrt.github';
 const LS_ADMIN = 'qrt.adminKey';
-const LS_OP = 'qrt.opKey'; // formato precedente (password unica per chi scansiona)
-const LS_CODE = 'qrt.accessKey';
+// chiavi memorizzate dalle versioni precedenti: ora il codice si chiede a ogni lettura
+const LS_OLD_KEYS = ['qrt.opKey', 'qrt.accessKey'];
 const LS_PRINT = 'qrt.print';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -149,8 +149,6 @@ async function newPasswordKey(password) {
 /** Chiavi tenute in memoria per la sessione corrente. */
 const session = {
   admin: null, // { salt, iter, key } — chiave dell'elenco amministratore
-  code: null,  // { salt, key } — chiave del codice di accesso inserito su questo dispositivo
-  op: null,    // { salt, key } — formato precedente: chiave della password unica
 };
 
 /*
@@ -484,7 +482,6 @@ function route() {
 
 function showHome() {
   showView('home');
-  $('#home-foot').hidden = !store.get(LS_CODE) && !store.get(LS_OP);
 }
 
 /* ============================== lettura PIN ============================== */
@@ -549,73 +546,34 @@ async function unwrapMaster(op, codeKey) {
   return null;
 }
 
-/** Usa il codice di accesso memorizzato sul dispositivo; altrimenti lo chiede. */
+/** Chiede il codice di accesso a ogni lettura: non viene mai memorizzato sul dispositivo. */
 async function withAccessCode(op, open) {
-  // dispositivo di gestione con l'archivio aperto: chiave principale già nota
-  const acc = admin.index?.access;
-  if (acc?.master && acc.salt === op.salt) {
-    try { return await open(b64ToBytes(acc.master)); } catch { /* archivio cambiato altrove */ }
-  }
-  const stored = store.get(LS_CODE);
-  const candidates = [];
-  if (session.code?.salt === op.salt) candidates.push(session.code.key);
-  if (stored?.salt === op.salt) candidates.push(b64ToBytes(stored.key));
-  for (const key of candidates) {
-    const master = await unwrapMaster(op, key);
-    if (!master) continue;
-    try {
-      const data = await open(master);
-      session.code = { salt: op.salt, key };
-      return data;
-    } catch { /* chiave non più valida */ }
-  }
-  if (stored) store.set(LS_CODE, null);
-  session.code = null;
   const data = await askPassword({
     title: 'Codice di accesso',
-    message: stored
-      ? 'Il codice memorizzato su questo dispositivo non è più abilitato. Inserisci un codice valido.'
-      : "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
+    message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
     code: true,
-    async verify(input, remember) {
+    remember: false,
+    async verify(input) {
       const code = normCode(input);
       if (!code) throw new Error('Inserisci il codice.');
       const key = await pbkdf2(code, b64ToBytes(op.salt), op.iter);
       const master = await unwrapMaster(op, key);
       if (!master) throw new Error('Codice non valido o revocato.');
-      const result = await open(master);
-      session.code = { salt: op.salt, key };
-      store.set(LS_CODE, remember ? { salt: op.salt, key: bytesToB64(key) } : null);
-      return result;
+      return open(master);
     },
   });
   if (data == null) throw new Cancelled();
   return data;
 }
 
-/** Formato precedente: password unica per chi scansiona. */
+/** Formato precedente (password unica), finché Gestione non converte l'archivio. */
 async function withOperatorKey(op, open) {
-  const stored = store.get(LS_OP);
-  const candidates = [];
-  if (session.op?.salt === op.salt) candidates.push(session.op.key);
-  if (stored?.salt === op.salt) candidates.push(b64ToBytes(stored.key));
-  for (const key of candidates) {
-    try {
-      const data = await open(key);
-      session.op = { salt: op.salt, key };
-      return data;
-    } catch { /* chiave non più valida */ }
-  }
-  if (stored) store.set(LS_OP, null);
   const data = await askPassword({
-    title: 'Password di accesso',
-    message: "Per vedere il PIN inserisci la password che ti ha dato l'amministratore.",
-    async verify(pw, remember) {
-      const key = await pbkdf2(pw, b64ToBytes(op.salt), op.iter);
-      const result = await open(key);
-      session.op = { salt: op.salt, key };
-      store.set(LS_OP, remember ? { salt: op.salt, key: bytesToB64(key) } : null);
-      return result;
+    title: 'Codice di accesso',
+    message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
+    remember: false,
+    async verify(pw) {
+      return open(await pbkdf2(pw, b64ToBytes(op.salt), op.iter));
     },
   });
   if (data == null) throw new Cancelled();
@@ -1230,8 +1188,8 @@ function openSettings() {
       ok: 'Esci', danger: true,
     });
     if (!ok) return;
-    for (const k of [LS_GH, LS_ADMIN, LS_OP, LS_CODE]) store.set(k, null);
-    session.admin = session.op = session.code = null;
+    for (const k of [LS_GH, LS_ADMIN]) store.set(k, null);
+    session.admin = null;
     admin.index = null;
     admin.selected.clear();
     toast('Dispositivo scollegato');
@@ -1243,7 +1201,7 @@ function openSettings() {
 function codesStatus() {
   const n = admin.index?.access?.codes?.length || 0;
   if (!n) return 'Nessun codice abilitato: chi scansiona un QR vede subito il PIN.';
-  return `${n === 1 ? '1 codice abilitato' : `${n} codici abilitati`}: chi scansiona deve inserirne uno (una volta per dispositivo).`;
+  return `${n === 1 ? '1 codice abilitato' : `${n} codici abilitati`}: chi scansiona deve inserirne uno a ogni lettura.`;
 }
 
 function renderCodes() {
@@ -1334,7 +1292,7 @@ function openCodes() {
     }
     const ok = await confirmBox({
       title: `Revocare il codice ${c.code}?`,
-      message: 'Chi lo usa non potrà più vedere i PIN, anche se lo aveva memorizzato sul telefono. Gli altri codici continuano a funzionare e i QR stampati restano validi.',
+      message: 'Chi lo usa non potrà più vedere i PIN. Gli altri codici continuano a funzionare e i QR stampati restano validi.',
       ok: 'Revoca', danger: true,
     });
     if (!ok) return;
@@ -1372,13 +1330,7 @@ function wire() {
 
   $('#btn-copy-pin').onclick = async () => { if (await copyText($('#res-pin').textContent)) toast('PIN copiato'); };
   $('#btn-result-retry').onclick = () => route();
-  $('#btn-forget-op').onclick = () => {
-    store.set(LS_CODE, null);
-    store.set(LS_OP, null);
-    session.code = session.op = null;
-    $('#home-foot').hidden = true;
-    toast('Codice dimenticato');
-  };
+  for (const k of LS_OLD_KEYS) store.set(k, null);
 
   let installEvent = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; $('#btn-install').hidden = false; });

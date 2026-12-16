@@ -41,7 +41,7 @@
         </div>
       </div>
       <p class="foot" id="home-foot" hidden>
-        <button type="button" class="linklike" id="btn-forget-op">Dimentica la password di accesso su questo dispositivo</button>
+        <button type="button" class="linklike" id="btn-forget-op">Dimentica il codice di accesso su questo dispositivo</button>
       </p>
     </section>
 
@@ -132,9 +132,7 @@
         <form id="form-create" class="form">
           <label>Password amministratore <input name="pw1" type="password" minlength="8" required autocomplete="new-password"></label>
           <label>Ripeti la password <input name="pw2" type="password" minlength="8" required autocomplete="new-password"></label>
-          <label class="check"><input type="checkbox" name="useOp"> Chiedi una password anche a chi scansiona i QR</label>
-          <label data-op hidden>Password per chi scansiona <input name="op" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <p class="hint">Senza questa password chiunque fotografi un'etichetta ne vede il PIN. Attivala se le etichette restano in vista. Puoi cambiarla in seguito.</p>
+          <p class="hint">Dopo la creazione potrai abilitare dei <b>codici di accesso</b> per chi scansiona (Impostazioni → Codici di accesso): senza codici chiunque fotografi un'etichetta ne vede il PIN.</p>
           <p class="error" data-error hidden></p>
           <button class="btn primary" type="submit">Crea archivio</button>
         </form>
@@ -280,13 +278,9 @@
         <button class="btn small" type="button" data-act="admin-pw">Cambia password</button>
       </section>
       <section class="set">
-        <h3>Password per chi scansiona</h3>
-        <p class="muted" data-op-status></p>
-        <div class="row wrap">
-          <button class="btn small" type="button" data-act="op-set"></button>
-          <button class="btn small" type="button" data-act="op-show">Mostra</button>
-          <button class="btn small" type="button" data-act="op-off">Disattiva</button>
-        </div>
+        <h3>Codici di accesso per chi scansiona</h3>
+        <p class="muted" data-codes-status></p>
+        <button class="btn small" type="button" data-act="codes">Gestisci codici</button>
       </section>
       <section class="set">
         <h3>Backup</h3>
@@ -298,6 +292,27 @@
         <button class="btn small danger" type="button" data-act="logout">Esci e dimentica token e password</button>
       </section>
       <div class="row end"><button class="btn primary" type="button" data-close>Chiudi</button></div>
+    </div>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-codes">
+    <div class="dlg-body">
+      <h2>Codici di accesso</h2>
+      <p class="muted">Chi scansiona un QR deve inserire uno di questi codici: ognuno apre tutti i QR. Il telefono lo chiede una volta sola. Maiuscole e minuscole sono indifferenti.</p>
+      <p class="codes-status" data-status></p>
+      <ul class="codes" data-list></ul>
+      <form class="form">
+        <label>Aggiungi codici
+          <textarea name="codes" rows="3" spellcheck="false" autocapitalize="characters" placeholder="Un codice per riga, es.&#10;MARIO2024;Mario Rossi&#10;OFFICINA7"></textarea>
+        </label>
+        <p class="hint">Da 4 a 32 lettere o cifre; dopo «;» puoi scrivere una nota (chi lo usa). Per sicurezza usa almeno 8 caratteri.</p>
+        <p class="error pre" data-error hidden></p>
+        <div class="row between">
+          <button class="btn" type="button" data-gen>Genera codice</button>
+          <button class="btn primary" type="submit">Abilita</button>
+        </div>
+      </form>
+      <div class="row end"><button class="btn" type="button" data-close>Chiudi</button></div>
     </div>
   </dialog>
 

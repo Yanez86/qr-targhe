@@ -34,7 +34,7 @@ Il token resta salvato **solo nel browser** del dispositivo su cui lo inserisci 
    La voce **Gestione** compare nel menu solo sui dispositivi già collegati con un token: chi scansiona i QR vede solo la lettura del PIN. Salva l'indirizzo `…/#admin` nei preferiti per collegare altri dispositivi.
 2. Scegli la **password amministratore** (minimo 8 caratteri).
    **Conservala bene: se la perdi l'elenco non si può più aprire.**
-3. Facoltativo: attiva una **password per chi scansiona** (vedi sotto).
+3. Facoltativo: abilita dei **codici di accesso per chi scansiona** (vedi sotto).
 
 ---
 
@@ -62,7 +62,14 @@ Ogni modifica viene salvata su GitHub come commit. Il sito pubblico si ripubblic
 - **Elimina** rimuove la targa: il suo QR smette di funzionare.
 
 ### Impostazioni (icona accanto a «+ Aggiungi»)
-Cambio della password amministratore, attivazione o cambio della password per chi scansiona, **backup CSV** in chiaro ed **Esci** (cancella token e password da quel dispositivo).
+Cambio della password amministratore, **codici di accesso**, **backup CSV** in chiaro ed **Esci** (cancella token e password da quel dispositivo).
+
+### Codici di accesso per chi scansiona
+Impostazioni → **Codici di accesso → Gestisci codici**:
+- incolla uno o più codici alfanumerici, uno per riga, con una nota facoltativa dopo «;» (es. `MARIO2024;Mario Rossi`), oppure usa **Genera codice**;
+- **ogni codice abilitato apre tutti i QR**. Il telefono lo chiede una sola volta (opzione «Ricorda»). Maiuscole e minuscole sono indifferenti; spazi e trattini vengono ignorati;
+- **Revoca** toglie l'accesso a quel codice, anche sui telefoni che l'avevano memorizzato. Gli altri codici e i QR stampati continuano a funzionare;
+- senza codici abilitati chiunque scansioni un QR ne vede il PIN.
 
 ---
 
@@ -73,16 +80,16 @@ Un repository usato con GitHub Pages gratuito è **pubblico**, quindi l'archivio
 | Chi ha… | …può vedere |
 |---|---|
 | solo il file `data/db.json` | **nulla**: solo dati cifrati e il numero di voci |
-| un'etichetta QR | il PIN **di quella targa** (più la password per chi scansiona, se attiva) |
+| un'etichetta QR | il PIN **di quella targa** (se sono attivi i codici di accesso, serve anche uno dei codici) |
 | la password amministratore | l'elenco completo, ma per **modificarlo** serve anche il token GitHub |
 
 Come funziona:
 - ogni QR contiene un **codice segreto casuale a 128 bit**, da cui si ricavano l'indirizzo della voce e la chiave che cifra targa e PIN (HKDF-SHA256 + AES-256-GCM). Senza il QR una voce non si può né trovare né leggere;
 - l'elenco completo per la gestione è cifrato con una chiave derivata dalla password amministratore (PBKDF2-SHA256, 600.000 iterazioni);
-- la **password per chi scansiona** è facoltativa. Quando è attiva viene combinata con il codice del QR, quindi chi fotografa un'etichetta senza conoscerla non vede il PIN. Ogni telefono la chiede una sola volta (opzione «Ricorda»). Conviene attivarla se le etichette restano esposte;
+- i **codici di accesso** sono facoltativi. Quando ce n'è almeno uno, la chiave di ogni voce dipende anche da una chiave principale casuale; il file contiene una copia di questa chiave cifrata con ciascun codice (PBKDF2-SHA256, 600.000 iterazioni), quindi qualsiasi codice abilitato la sblocca. Revocando un codice la chiave principale viene sostituita: chi lo usava perde l'accesso. Chi ha un'etichetta e il file pubblico potrebbe provare a indovinare un codice sul proprio computer, quindi usa codici di almeno 8 caratteri;
 - nei messaggi dei commit non compaiono targhe né PIN.
 
-Attenzione: la cronologia di git conserva le versioni precedenti del file, **anch'esse cifrate**. Se una password viene compromessa, cambiala e considera di rigenerare i QR interessati.
+Attenzione: la cronologia di git conserva le versioni precedenti del file, **anch'esse cifrate**. Se una password o un codice vengono compromessi, cambiali o revocali e considera di rigenerare i QR interessati.
 
 ---
 

@@ -16,7 +16,8 @@ const DB_PATH = 'data/db.json';
 const KDF_ITER = 600000;
 const LS_GH = 'qrt.github';
 const LS_ADMIN = 'qrt.adminKey';
-const LS_OP = 'qrt.opKey';
+const LS_OP = 'qrt.opKey'; // formato precedente (password unica per chi scansiona)
+const LS_CODE = 'qrt.accessKey';
 const LS_PRINT = 'qrt.print';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -64,6 +65,13 @@ const newSecret = () => b64url(rand(16));
 const newId = () => b64url(rand(6));
 /** Vibrazione breve, solo se l'utente ha già interagito (altrimenti il browser la blocca). */
 const buzz = (ms) => { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
+/** Codici di accesso: maiuscole/minuscole indifferenti, spazi e trattini ignorati. */
+const normCode = (s) => String(s ?? '').toUpperCase().replace(/[\s\-._]+/g, '');
+const CODE_RE = /^[A-Z0-9]{4,32}$/;
+const randomCode = (len = 8) => {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // senza 0/O e 1/I
+  return [...crypto.getRandomValues(new Uint8Array(len))].map((n) => alphabet[n % 32]).join('');
+};
 const randomPin = (len = 4) => [...crypto.getRandomValues(new Uint32Array(len))].map((n) => n % 10).join('');
 
 const APP_BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
@@ -130,8 +138,8 @@ async function unseal(rawKey, box, aad) {
 
 /** Identificativo pubblico della voce: dipende solo dal segreto del QR. */
 const lookupId = async (secret) => b64url(await hkdf(secret, 'lookup', 96));
-/** Chiave della voce: segreto del QR (+ chiave della password operatori, se attiva). */
-const entryKey = (secret, opKey) => hkdf(opKey ? concat(secret, opKey) : secret, 'entry');
+/** Chiave della voce: segreto del QR (+ chiave principale dei codici di accesso, se attivi). */
+const entryKey = (secret, accessKey) => hkdf(accessKey ? concat(secret, accessKey) : secret, 'entry');
 
 async function newPasswordKey(password) {
   const salt = rand(16);
@@ -140,36 +148,75 @@ async function newPasswordKey(password) {
 
 /** Chiavi tenute in memoria per la sessione corrente. */
 const session = {
-  admin: null,   // { salt, iter, key } — chiave dell'elenco amministratore
-  op: null,      // { salt, key } — chiave operatori usata per leggere i PIN
-  opAdmin: null, // { salt, iter, key, pw } — chiave operatori lato amministratore
+  admin: null, // { salt, iter, key } — chiave dell'elenco amministratore
+  code: null,  // { salt, key } — chiave del codice di accesso inserito su questo dispositivo
+  op: null,    // { salt, key } — formato precedente: chiave della password unica
 };
 
-async function buildFile({ index, admin: adminKey, op }) {
+/*
+ * Codici di accesso per chi scansiona. Una chiave principale casuale (`master`)
+ * entra nella chiave di ogni voce; per ogni codice abilitato il file contiene la
+ * chiave principale cifrata con PBKDF2(codice). Revocare un codice sostituisce
+ * la chiave principale, così anche i dispositivi che l'avevano usato perdono l'accesso.
+ */
+function newAccess() {
+  return { salt: bytesToB64(rand(16)), iter: KDF_ITER, master: bytesToB64(rand(32)), codes: [] };
+}
+
+async function addCodeTo(access, code, note = '') {
+  const key = await pbkdf2(code, b64ToBytes(access.salt), access.iter);
+  access.codes.push({ id: newId(), code, note, key: bytesToB64(key), created: new Date().toISOString() });
+}
+
+async function buildFile({ index, admin: adminKey }) {
+  const access = index.access?.codes?.length ? index.access : null;
+  const master = access ? b64ToBytes(access.master) : null;
   const list = [];
   for (const it of index.items) {
     const secret = b64urlToBytes(it.s);
     const id = await lookupId(secret);
-    list.push([id, await seal(await entryKey(secret, op?.key), { plate: it.plate, pin: it.pin }, id)]);
+    list.push([id, await seal(await entryKey(secret, master), { plate: it.plate, pin: it.pin }, id)]);
   }
   list.sort((a, b) => (a[0] < b[0] ? -1 : 1));
-  const box = await seal(adminKey.key, index, 'admin');
+  let wraps = null;
+  if (access) {
+    wraps = [];
+    for (const c of access.codes) wraps.push(await seal(b64ToBytes(c.key), { k: access.master }, 'access'));
+    wraps.sort((a, b) => (a.iv < b.iv ? -1 : 1)); // ordine casuale, non quello dell'elenco
+  }
+  const box = await seal(adminKey.key, { ...index, migrated: undefined }, 'admin');
   return {
     format: APP,
-    v: 1,
+    v: 2,
     admin: { salt: adminKey.salt, iter: adminKey.iter, ...box },
-    op: op ? { salt: op.salt, iter: op.iter } : null,
+    op: access ? { salt: access.salt, iter: access.iter, wraps } : null,
     entries: Object.fromEntries(list),
   };
 }
 
 function normalizeIndex(idx) {
   const items = Array.isArray(idx?.items) ? idx.items : [];
+  const a = idx?.access;
   return {
-    v: 1,
-    opPassword: idx?.opPassword || null,
+    v: 2,
+    access: a?.salt && a?.master ? { ...a, codes: (a.codes || []).filter((c) => c?.code && c?.key) } : null,
     items: items.filter((it) => it && it.s && it.plate).map((it) => ({ ...it, id: it.id || newId() })),
+    legacyOp: idx?.opPassword || null,
   };
+}
+
+/** Converte la vecchia password unica nel primo codice di accesso abilitato. */
+async function migrateIndex(index) {
+  if (index.legacyOp) {
+    if (!index.access) {
+      index.access = newAccess();
+      const code = normCode(index.legacyOp);
+      if (code) await addCodeTo(index.access, code, 'ex password per chi scansiona');
+    }
+    index.migrated = true;
+  }
+  delete index.legacyOp;
+  return index;
 }
 
 /* ============================== GitHub ============================== */
@@ -354,13 +401,18 @@ function runDialog(dlg, { init, submit }) {
   });
 }
 
-function askPassword({ title, message, verify, remember = true }) {
+function askPassword({ title, message, verify, remember = true, code = false }) {
   const dlg = $('#dlg-pass');
   return runDialog(dlg, {
     init(form) {
       $('[data-title]', dlg).textContent = title;
       $('[data-msg]', dlg).textContent = message;
       $('[data-remember]', dlg).hidden = !remember;
+      form.pw.type = code ? 'text' : 'password';
+      form.pw.placeholder = code ? 'Codice' : 'Password';
+      form.pw.autocomplete = code ? 'off' : 'current-password';
+      form.pw.setAttribute('autocapitalize', code ? 'characters' : 'off');
+      form.pw.spellcheck = false;
     },
     async submit(fd, form) {
       try {
@@ -432,7 +484,7 @@ function route() {
 
 function showHome() {
   showView('home');
-  $('#home-foot').hidden = !store.get(LS_OP);
+  $('#home-foot').hidden = !store.get(LS_CODE) && !store.get(LS_OP);
 }
 
 /* ============================== lettura PIN ============================== */
@@ -471,8 +523,11 @@ async function showResult(k) {
       throw new UserError('QR non riconosciuto',
         "Questo QR non corrisponde a nessuna targa in archivio.\nSe hai usato «Rigenera QR» o hai eliminato la targa, le etichette precedenti non valgono più: usa il QR mostrato adesso in Gestione.");
     }
-    const open = async (opKey) => unseal(await entryKey(secret, opKey), box, id);
-    const data = file.op ? await withOperatorKey(file.op, open) : await open(null);
+    const open = async (accessKey) => unseal(await entryKey(secret, accessKey), box, id);
+    let data;
+    if (!file.op) data = await open(null);
+    else if (file.op.wraps) data = await withAccessCode(file.op, open);
+    else data = await withOperatorKey(file.op, open); // archivio nel formato precedente
     if (seq !== lookupSeq) return;
     $('#res-plate').textContent = data.plate;
     $('#res-pin').textContent = data.pin;
@@ -480,13 +535,65 @@ async function showResult(k) {
     buzz(40);
   } catch (e) {
     if (seq !== lookupSeq) return;
-    if (e instanceof Cancelled) return showResultError('PIN non mostrato', 'Serve la password di accesso per vedere il PIN.');
+    if (e instanceof Cancelled) return showResultError('PIN non mostrato', 'Serve un codice di accesso valido per vedere il PIN.');
     if (e?.name === 'OperationError') return showResultError('Dati non leggibili', 'Non è stato possibile decifrare questa voce.');
     showResultError(e.title || 'Errore', e.message || String(e));
   }
 }
 
-/** Prova la chiave operatori in memoria o salvata; altrimenti chiede la password. */
+/** Ricava la chiave principale usando la chiave di un codice; null se il codice non è abilitato. */
+async function unwrapMaster(op, codeKey) {
+  for (const w of op.wraps) {
+    try { return b64ToBytes((await unseal(codeKey, w, 'access')).k); } catch { /* non è questo */ }
+  }
+  return null;
+}
+
+/** Usa il codice di accesso memorizzato sul dispositivo; altrimenti lo chiede. */
+async function withAccessCode(op, open) {
+  // dispositivo di gestione con l'archivio aperto: chiave principale già nota
+  const acc = admin.index?.access;
+  if (acc?.master && acc.salt === op.salt) {
+    try { return await open(b64ToBytes(acc.master)); } catch { /* archivio cambiato altrove */ }
+  }
+  const stored = store.get(LS_CODE);
+  const candidates = [];
+  if (session.code?.salt === op.salt) candidates.push(session.code.key);
+  if (stored?.salt === op.salt) candidates.push(b64ToBytes(stored.key));
+  for (const key of candidates) {
+    const master = await unwrapMaster(op, key);
+    if (!master) continue;
+    try {
+      const data = await open(master);
+      session.code = { salt: op.salt, key };
+      return data;
+    } catch { /* chiave non più valida */ }
+  }
+  if (stored) store.set(LS_CODE, null);
+  session.code = null;
+  const data = await askPassword({
+    title: 'Codice di accesso',
+    message: stored
+      ? 'Il codice memorizzato su questo dispositivo non è più abilitato. Inserisci un codice valido.'
+      : "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
+    code: true,
+    async verify(input, remember) {
+      const code = normCode(input);
+      if (!code) throw new Error('Inserisci il codice.');
+      const key = await pbkdf2(code, b64ToBytes(op.salt), op.iter);
+      const master = await unwrapMaster(op, key);
+      if (!master) throw new Error('Codice non valido o revocato.');
+      const result = await open(master);
+      session.code = { salt: op.salt, key };
+      store.set(LS_CODE, remember ? { salt: op.salt, key: bytesToB64(key) } : null);
+      return result;
+    },
+  });
+  if (data == null) throw new Cancelled();
+  return data;
+}
+
+/** Formato precedente: password unica per chi scansiona. */
 async function withOperatorKey(op, open) {
   const stored = store.get(LS_OP);
   const candidates = [];
@@ -737,7 +844,7 @@ async function openIndex(file) {
   const attempt = async (key) => {
     const idx = await unseal(key, a, 'admin');
     session.admin = { salt: a.salt, iter: a.iter, key };
-    return normalizeIndex(idx);
+    return migrateIndex(normalizeIndex(idx));
   };
   const stored = store.get(LS_ADMIN);
   const candidates = [];
@@ -760,18 +867,6 @@ async function openIndex(file) {
   return idx;
 }
 
-async function opKeyForIndex(index, fileOp) {
-  if (!index.opPassword) return null;
-  if (fileOp?.salt) {
-    const cached = session.opAdmin;
-    if (cached?.salt === fileOp.salt && cached.pw === index.opPassword) return cached;
-    const key = await pbkdf2(index.opPassword, b64ToBytes(fileOp.salt), fileOp.iter);
-    return (session.opAdmin = { salt: fileOp.salt, iter: fileOp.iter, key, pw: index.opPassword });
-  }
-  const fresh = await newPasswordKey(index.opPassword);
-  return (session.opAdmin = { ...fresh, pw: index.opPassword });
-}
-
 /**
  * Legge l'archivio più recente da GitHub, applica `fn` e lo riscrive.
  * In caso di conflitto (modifica da un altro dispositivo) riprova da capo.
@@ -782,7 +877,7 @@ async function mutate(label, fn) {
       const remote = await gh.getDb();
       if (!remote) throw new Error("Archivio non trovato nel repository: ricarica la pagina.");
       const index = await openIndex(remote.file);
-      const ctx = { index, admin: session.admin, op: await opKeyForIndex(index, remote.file.op) };
+      const ctx = { index, admin: session.admin };
       const result = await fn(ctx);
       const file = await buildFile(ctx);
       try {
@@ -791,10 +886,10 @@ async function mutate(label, fn) {
         if (e.status === 409 && attempt < 4) { await sleep(700 * attempt); continue; }
         throw e;
       }
+      delete ctx.index.migrated;
       admin.index = ctx.index;
       session.admin = ctx.admin;
       if (store.get(LS_ADMIN)) store.set(LS_ADMIN, { salt: ctx.admin.salt, key: bytesToB64(ctx.admin.key) });
-      if (ctx.op) session.op = { salt: ctx.op.salt, key: ctx.op.key };
       return result;
     }
   });
@@ -818,6 +913,18 @@ async function showAdmin() {
     if (!remote) { admin.index = null; adminPanel('create'); return; }
     admin.index = await openIndex(remote.file);
     if (seq !== adminSeq) return;
+    if (admin.index.migrated) {
+      await mutate("Aggiornamento dell'archivio…", () => {});
+      const first = admin.index.access?.codes?.[0]?.code;
+      confirmBox({
+        title: 'Codici di accesso attivati',
+        message: first
+          ? `La password per chi scansiona è diventata il primo codice di accesso abilitato: ${first}\nMaiuscole e minuscole sono indifferenti. Puoi aggiungere altri codici da Impostazioni → Codici di accesso.`
+          : 'La vecchia password per chi scansiona non era un codice alfanumerico ed è stata rimossa: aggiungi i codici di accesso da Impostazioni.',
+        ok: 'Ho capito',
+        cancel: false,
+      });
+    }
     adminPanel('main');
     renderList();
   } catch (e) {
@@ -1100,15 +1207,9 @@ function actExport() {
 function openSettings() {
   const dlg = $('#dlg-settings');
   const cfg = gh.cfg;
-  const hasOp = !!admin.index?.opPassword;
   $('[data-repo]', dlg).textContent = `${cfg.owner}/${cfg.repo} · branch ${cfg.branch}`;
-  $('[data-op-status]', dlg).textContent = hasOp
-    ? 'Attiva: chi scansiona deve inserire la password (una volta per dispositivo).'
-    : 'Non attiva: chi scansiona un QR vede subito il PIN.';
+  $('[data-codes-status]', dlg).textContent = codesStatus();
   const act = (name) => $(`[data-act="${name}"]`, dlg);
-  act('op-set').textContent = hasOp ? 'Cambia' : 'Attiva';
-  act('op-show').hidden = !hasOp;
-  act('op-off').hidden = !hasOp;
 
   const run = (fn) => () => { dlg.close(); fn(); };
   act('reconnect').onclick = run(() => fillSetup());
@@ -1121,31 +1222,7 @@ function openSettings() {
       toast('Password amministratore aggiornata');
     } catch (e) { handleActionError(e); }
   });
-  act('op-set').onclick = run(async () => {
-    const pw = await askNewPassword({
-      title: 'Password per chi scansiona',
-      message: 'Comunicala a chi deve leggere i PIN. Chi aveva memorizzato quella vecchia dovrà inserire la nuova. I QR già stampati restano validi.',
-      min: 4,
-    });
-    if (!pw) return;
-    try {
-      await mutate('Aggiornamento…', async (ctx) => {
-        ctx.index.opPassword = pw;
-        const fresh = await newPasswordKey(pw);
-        ctx.op = session.opAdmin = { ...fresh, pw };
-      });
-      toast('Password per chi scansiona attivata');
-    } catch (e) { handleActionError(e); }
-  });
-  act('op-show').onclick = run(() => confirmBox({ title: 'Password per chi scansiona', message: admin.index?.opPassword || '', ok: 'Chiudi', cancel: false }));
-  act('op-off').onclick = run(async () => {
-    const ok = await confirmBox({ title: 'Disattivare la password?', message: 'Chiunque fotografi un QR ne vedrà subito il PIN.', ok: 'Disattiva', danger: true });
-    if (!ok) return;
-    try {
-      await mutate('Aggiornamento…', (ctx) => { ctx.index.opPassword = null; ctx.op = null; });
-      toast('Password per chi scansiona disattivata');
-    } catch (e) { handleActionError(e); }
-  });
+  act('codes').onclick = run(() => openCodes());
   act('logout').onclick = run(async () => {
     const ok = await confirmBox({
       title: 'Uscire da questo dispositivo?',
@@ -1153,14 +1230,127 @@ function openSettings() {
       ok: 'Esci', danger: true,
     });
     if (!ok) return;
-    for (const k of [LS_GH, LS_ADMIN, LS_OP]) store.set(k, null);
-    session.admin = session.op = session.opAdmin = null;
+    for (const k of [LS_GH, LS_ADMIN, LS_OP, LS_CODE]) store.set(k, null);
+    session.admin = session.op = session.code = null;
     admin.index = null;
     admin.selected.clear();
     toast('Dispositivo scollegato');
     location.hash = '';
   });
   dlg.showModal();
+}
+
+function codesStatus() {
+  const n = admin.index?.access?.codes?.length || 0;
+  if (!n) return 'Nessun codice abilitato: chi scansiona un QR vede subito il PIN.';
+  return `${n === 1 ? '1 codice abilitato' : `${n} codici abilitati`}: chi scansiona deve inserirne uno (una volta per dispositivo).`;
+}
+
+function renderCodes() {
+  const dlg = $('#dlg-codes');
+  const codes = [...(admin.index?.access?.codes || [])].sort((a, b) => a.code.localeCompare(b.code));
+  $('[data-status]', dlg).textContent = codesStatus();
+  $('[data-list]', dlg).innerHTML = codes.map((c) => `<li data-id="${esc(c.id)}">
+      <code class="code">${esc(c.code)}</code>
+      <span class="code-note">${esc(c.note || '')}</span>
+      <span class="code-actions">
+        <button type="button" class="btn small ghost" data-act="copy">Copia</button>
+        <button type="button" class="btn small ghost danger" data-act="revoke">Revoca</button>
+      </span>
+    </li>`).join('');
+}
+
+function parseCodes(text) {
+  const rows = [];
+  const errors = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    const l = line.trim();
+    if (!l) return;
+    const [rawCode, ...rest] = l.split(/[;\t,]/);
+    const code = normCode(rawCode);
+    if (!CODE_RE.test(code)) { errors.push(`Riga ${i + 1}: «${l.slice(0, 40)}»`); return; }
+    rows.push({ code, note: rest.join(' ').trim() });
+  });
+  return { rows, errors };
+}
+
+async function codesBusy(dlg, label, fn) {
+  const body = $('.dlg-body', dlg);
+  const status = $('[data-status]', dlg);
+  body.inert = true;
+  status.textContent = label;
+  try { return await fn(); } finally { body.inert = false; renderCodes(); }
+}
+
+function openCodes() {
+  const dlg = $('#dlg-codes');
+  const form = $('form', dlg);
+  form.reset();
+  setFormError(form, '');
+  renderCodes();
+
+  $('[data-gen]', dlg).onclick = () => {
+    const ta = form.codes;
+    ta.value = (ta.value.trim() ? `${ta.value.trim()}\n` : '') + randomCode();
+    ta.focus();
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    setFormError(form, '');
+    const { rows, errors } = parseCodes(form.codes.value);
+    if (errors.length) return setFormError(form, `Codici non validi (servono da 4 a 32 lettere o cifre):\n${errors.slice(0, 5).join('\n')}`);
+    if (!rows.length) return setFormError(form, 'Scrivi almeno un codice.');
+    const list = rows.map((r) => r.code);
+    const dup = list.find((c, i) => list.indexOf(c) !== i);
+    if (dup) return setFormError(form, `Il codice ${dup} compare più volte.`);
+    try {
+      const added = await codesBusy(dlg, 'Salvataggio su GitHub…', () => mutate('Salvataggio…', async ({ index }) => {
+        index.access ??= newAccess();
+        let n = 0;
+        for (const r of rows) {
+          if (index.access.codes.some((c) => c.code === r.code)) continue;
+          await addCodeTo(index.access, r.code, r.note);
+          n++;
+        }
+        return n;
+      }));
+      form.reset();
+      toast(added === rows.length ? `Codici abilitati: ${added}` : `Abilitati ${added}, già presenti ${rows.length - added}`);
+    } catch (err) {
+      if (!(err instanceof Cancelled)) setFormError(form, err.message || String(err));
+    }
+  };
+
+  $('[data-list]', dlg).onclick = async (e) => {
+    const btn = e.target.closest('[data-act]');
+    const row = e.target.closest('[data-id]');
+    if (!btn || !row) return;
+    const c = admin.index?.access?.codes.find((x) => x.id === row.dataset.id);
+    if (!c) return;
+    if (btn.dataset.act === 'copy') {
+      if (await copyText(c.code)) toast('Codice copiato');
+      return;
+    }
+    const ok = await confirmBox({
+      title: `Revocare il codice ${c.code}?`,
+      message: 'Chi lo usa non potrà più vedere i PIN, anche se lo aveva memorizzato sul telefono. Gli altri codici continuano a funzionare e i QR stampati restano validi.',
+      ok: 'Revoca', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await codesBusy(dlg, 'Salvataggio su GitHub…', () => mutate('Salvataggio…', ({ index }) => {
+        if (!index.access) return;
+        index.access.codes = index.access.codes.filter((x) => x.code !== c.code);
+        index.access.master = bytesToB64(rand(32)); // nuova chiave principale
+      }));
+      toast(`Codice ${c.code} revocato`);
+    } catch (err) {
+      if (!(err instanceof Cancelled)) toast(err.message || String(err), 'error');
+    }
+  };
+
+  if (!dlg.open) dlg.showModal();
 }
 
 /* ============================== avvio ============================== */
@@ -1182,7 +1372,13 @@ function wire() {
 
   $('#btn-copy-pin').onclick = async () => { if (await copyText($('#res-pin').textContent)) toast('PIN copiato'); };
   $('#btn-result-retry').onclick = () => route();
-  $('#btn-forget-op').onclick = () => { store.set(LS_OP, null); session.op = null; $('#home-foot').hidden = true; toast('Password dimenticata'); };
+  $('#btn-forget-op').onclick = () => {
+    store.set(LS_CODE, null);
+    store.set(LS_OP, null);
+    session.code = session.op = null;
+    $('#home-foot').hidden = true;
+    toast('Codice dimenticato');
+  };
 
   let installEvent = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; $('#btn-install').hidden = false; });
@@ -1217,31 +1413,25 @@ function wire() {
 
   // creazione archivio
   const createForm = $('#form-create');
-  createForm.useOp.addEventListener('change', () => { $('[data-op]', createForm).hidden = !createForm.useOp.checked; });
   createForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
     const pw = form.pw1.value;
-    const opPw = form.useOp.checked ? form.op.value.trim() : '';
     setFormError(form, '');
     if (pw.length < 8) return setFormError(form, 'La password amministratore deve avere almeno 8 caratteri.');
     if (pw !== form.pw2.value) return setFormError(form, 'Le due password non coincidono.');
-    if (form.useOp.checked && opPw.length < 4) return setFormError(form, 'La password per chi scansiona deve avere almeno 4 caratteri.');
     setFormBusy(form, true);
     try {
       await withBusy('Creazione archivio…', async () => {
         if (await gh.getDb()) throw new Error("Nel repository esiste già un archivio: ricarica la pagina.");
         const adminKey = await newPasswordKey(pw);
-        const index = { v: 1, opPassword: opPw || null, items: [] };
-        let op = null;
-        if (opPw) op = session.opAdmin = { ...(await newPasswordKey(opPw)), pw: opPw };
-        await gh.putDb(await buildFile({ index, admin: adminKey, op }), null);
+        const index = { v: 2, access: null, items: [] };
+        await gh.putDb(await buildFile({ index, admin: adminKey }), null);
         session.admin = adminKey;
         store.set(LS_ADMIN, { salt: adminKey.salt, key: bytesToB64(adminKey.key) });
         admin.index = index;
       });
       form.reset();
-      $('[data-op]', form).hidden = true;
       toast('Archivio creato');
       adminPanel('main');
       renderList();

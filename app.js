@@ -414,6 +414,9 @@ const VIEWS = ['home', 'result', 'scan', 'admin'];
 function showView(name) {
   for (const v of VIEWS) $(`#view-${v}`).hidden = v !== name;
   for (const a of $$('.nav a')) a.classList.toggle('active', a.dataset.nav === name);
+  // «Gestione» compare nel menu solo sui dispositivi collegati a GitHub;
+  // altrove si apre dall'indirizzo …/#admin
+  $('[data-nav="admin"]').hidden = !gh.cfg?.token;
   window.scrollTo(0, 0);
 }
 

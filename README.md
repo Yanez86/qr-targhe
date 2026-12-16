@@ -30,7 +30,8 @@ Serve solo sui dispositivi che aggiungono o modificano le targhe.
 Il token resta salvato **solo nel browser** del dispositivo su cui lo inserisci e non finisce mai nel repository.
 
 ### 3. Crea l'archivio
-1. Apri l'app → **Gestione** → incolla il token → **Collega**.
+1. Apri **https://yanez86.github.io/qr-targhe/#admin** → incolla il token → **Collega**.
+   La voce **Gestione** compare nel menu solo sui dispositivi già collegati con un token: chi scansiona i QR vede solo la lettura del PIN. Salva l'indirizzo `…/#admin` nei preferiti per collegare altri dispositivi.
 2. Scegli la **password amministratore** (minimo 8 caratteri).
    **Conservala bene: se la perdi l'elenco non si può più aprire.**
 3. Facoltativo: attiva una **password per chi scansiona** (vedi sotto).

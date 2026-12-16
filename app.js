@@ -1,0 +1,1277 @@
+/*
+ * QR Targhe — PWA statica pensata per GitHub Pages.
+ *
+ * Archivio: data/db.json nel repository, sempre cifrato (vedi README.md).
+ *  - Ogni QR contiene un segreto casuale di 128 bit (`s`). Da `s` si ricavano
+ *    l'identificativo della voce e la chiave AES-GCM che cifra targa e PIN:
+ *    senza il QR il file pubblico non rivela nulla.
+ *  - L'elenco completo (con i segreti, per gestione e stampa) è cifrato con
+ *    una chiave derivata dalla password amministratore (PBKDF2-SHA256).
+ *  - Facoltativo: una password per chi scansiona, mescolata alla chiave di ogni voce.
+ * Scrittura: API GitHub "contents" con un token personale salvato solo sul dispositivo.
+ */
+
+const APP = 'qr-targhe';
+const DB_PATH = 'data/db.json';
+const KDF_ITER = 600000;
+const LS_GH = 'qrt.github';
+const LS_ADMIN = 'qrt.adminKey';
+const LS_OP = 'qrt.opKey';
+const LS_PRINT = 'qrt.print';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const te = new TextEncoder();
+const td = new TextDecoder();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class Cancelled extends Error {
+  constructor() { super('Operazione annullata'); this.name = 'Cancelled'; }
+}
+class UserError extends Error {
+  constructor(title, message) { super(message); this.title = title; }
+}
+
+/* ============================== utilità ============================== */
+
+const store = {
+  get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
+  set(key, value) {
+    try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage pieno o disattivato */ }
+  },
+};
+
+function bytesToB64(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64ToBytes(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+const b64url = (bytes) => bytesToB64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64urlToBytes = (s) => b64ToBytes(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4));
+const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
+const concat = (a, b) => { const out = new Uint8Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const normPlate = (s) => String(s ?? '').toUpperCase().replace(/[\s\-.·_/]+/g, '');
+const newSecret = () => b64url(rand(16));
+const newId = () => b64url(rand(6));
+/** Vibrazione breve, solo se l'utente ha già interagito (altrimenti il browser la blocca). */
+const buzz = (ms) => { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
+const randomPin = (len = 4) => [...crypto.getRandomValues(new Uint32Array(len))].map((n) => n % 10).join('');
+
+const APP_BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
+const qrUrl = (secret) => `${APP_BASE}#k=${secret}`;
+
+function parseSecret(k) {
+  return /^[A-Za-z0-9_-]{22}$/.test(k || '') ? b64urlToBytes(k) : null;
+}
+
+function loadScript(src) {
+  loadScript.cache ??= {};
+  return (loadScript.cache[src] ??= new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = src;
+    el.onload = resolve;
+    el.onerror = () => { delete loadScript.cache[src]; reject(new Error(`Impossibile caricare ${src}`)); };
+    document.head.append(el);
+  }));
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* fallback sotto */ }
+  const ta = Object.assign(document.createElement('textarea'), { value: text });
+  ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.append(ta); ta.select();
+  const ok = document.execCommand('copy');
+  ta.remove();
+  return ok;
+}
+
+/* ============================== crittografia ============================== */
+
+async function pbkdf2(password, salt, iterations) {
+  const base = await crypto.subtle.importKey('raw', te.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, base, 256));
+}
+
+async function hkdf(ikm, info, bits = 256) {
+  const base = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: te.encode(APP), info: te.encode(info) }, base, bits));
+}
+
+const aesKey = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+
+async function seal(rawKey, obj, aad) {
+  const iv = rand(12);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(aad) }, await aesKey(rawKey), te.encode(JSON.stringify(obj)));
+  return { iv: bytesToB64(iv), ct: bytesToB64(new Uint8Array(ct)) };
+}
+
+async function unseal(rawKey, box, aad) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64ToBytes(box.iv), additionalData: te.encode(aad) }, await aesKey(rawKey), b64ToBytes(box.ct));
+  return JSON.parse(td.decode(pt));
+}
+
+/** Identificativo pubblico della voce: dipende solo dal segreto del QR. */
+const lookupId = async (secret) => b64url(await hkdf(secret, 'lookup', 96));
+/** Chiave della voce: segreto del QR (+ chiave della password operatori, se attiva). */
+const entryKey = (secret, opKey) => hkdf(opKey ? concat(secret, opKey) : secret, 'entry');
+
+async function newPasswordKey(password) {
+  const salt = rand(16);
+  return { salt: bytesToB64(salt), iter: KDF_ITER, key: await pbkdf2(password, salt, KDF_ITER) };
+}
+
+/** Chiavi tenute in memoria per la sessione corrente. */
+const session = {
+  admin: null,   // { salt, iter, key } — chiave dell'elenco amministratore
+  op: null,      // { salt, key } — chiave operatori usata per leggere i PIN
+  opAdmin: null, // { salt, iter, key, pw } — chiave operatori lato amministratore
+};
+
+async function buildFile({ index, admin: adminKey, op }) {
+  const list = [];
+  for (const it of index.items) {
+    const secret = b64urlToBytes(it.s);
+    const id = await lookupId(secret);
+    list.push([id, await seal(await entryKey(secret, op?.key), { plate: it.plate, pin: it.pin }, id)]);
+  }
+  list.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  const box = await seal(adminKey.key, index, 'admin');
+  return {
+    format: APP,
+    v: 1,
+    admin: { salt: adminKey.salt, iter: adminKey.iter, ...box },
+    op: op ? { salt: op.salt, iter: op.iter } : null,
+    entries: Object.fromEntries(list),
+  };
+}
+
+function normalizeIndex(idx) {
+  const items = Array.isArray(idx?.items) ? idx.items : [];
+  return {
+    v: 1,
+    opPassword: idx?.opPassword || null,
+    items: items.filter((it) => it && it.s && it.plate).map((it) => ({ ...it, id: it.id || newId() })),
+  };
+}
+
+/* ============================== GitHub ============================== */
+
+function ghMessage(status, data) {
+  const msg = data?.message || '';
+  if (status === 401) return 'Token GitHub non valido o scaduto.';
+  if (status === 403 && /rate limit/i.test(msg)) return 'Limite di richieste GitHub raggiunto: riprova tra qualche minuto.';
+  if (status === 403) return 'Il token non ha i permessi necessari su questo repository (serve «Contents: Read and write»).';
+  if (status === 404) return 'Repository o branch non trovato. Controlla i nomi e che il token abbia accesso al repository.';
+  if (status === 409) return "Conflitto: l'archivio è stato modificato da un altro dispositivo.";
+  return `Errore GitHub ${status}${msg ? `: ${msg}` : ''}`;
+}
+
+const gh = {
+  get cfg() { return store.get(LS_GH); },
+
+  async req(path, { method = 'GET', body, raw = false, cfg = this.cfg } = {}) {
+    let res;
+    try {
+      res = await fetch(`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}${path}`, {
+        method,
+        cache: 'no-store',
+        headers: {
+          Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+          Authorization: `Bearer ${cfg.token}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw Object.assign(new Error('GitHub non raggiungibile: controlla la connessione.'), { status: 0 });
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(ghMessage(res.status, data)), { status: res.status });
+    }
+    return raw ? res.text() : res.json();
+  },
+
+  async getDb() {
+    const path = `/contents/${DB_PATH}?ref=${encodeURIComponent(this.cfg.branch)}`;
+    let meta;
+    try { meta = await this.req(path); } catch (e) { if (e.status === 404) return null; throw e; }
+    const text = meta.encoding === 'base64' && meta.content
+      ? atob(meta.content.replace(/\s/g, ''))
+      : await this.req(path, { raw: true }); // file oltre 1 MB
+    return { file: JSON.parse(text), sha: meta.sha };
+  },
+
+  async putDb(file, sha) {
+    await this.req(`/contents/${DB_PATH}`, {
+      method: 'PUT',
+      body: {
+        message: 'Aggiornamento archivio QR targhe',
+        content: btoa(JSON.stringify(file, null, 1)),
+        branch: this.cfg.branch,
+        ...(sha ? { sha } : {}),
+      },
+    });
+  },
+};
+
+function detectRepo() {
+  const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
+  if (!m) return { owner: '', repo: '' };
+  const seg = location.pathname.split('/').filter(Boolean)[0];
+  return { owner: m[1], repo: seg && !/\.html?$/i.test(seg) ? seg : `${m[1]}.github.io` };
+}
+
+async function fetchPublicDb() {
+  let res;
+  try {
+    res = await fetch(`${DB_PATH}?t=${Date.now()}`, { cache: 'no-store' });
+  } catch {
+    throw new UserError('Sei offline', "Non riesco a scaricare l'archivio. Controlla la connessione e riprova.");
+  }
+  if (res.status === 404) return null;
+  if (!res.ok) throw new UserError('Errore di rete', `Il server ha risposto con il codice ${res.status}.`);
+  return res.json();
+}
+
+/** Sui dispositivi di gestione legge da GitHub (dati subito aggiornati), altrimenti dal sito pubblicato. */
+async function loadDbForLookup() {
+  if (gh.cfg?.token) {
+    try { const r = await gh.getDb(); if (r) return r.file; } catch { /* ripiego sul sito */ }
+  }
+  return fetchPublicDb();
+}
+
+/* ============================== interfaccia: helper ============================== */
+
+function toast(message, kind = '') {
+  const el = $('#toast');
+  el.textContent = message;
+  el.className = `toast show ${kind}`;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { el.className = 'toast'; }, kind === 'error' ? 5000 : 2600);
+}
+
+let busyDepth = 0;
+async function withBusy(message, fn) {
+  const el = $('#busy');
+  $('[data-msg]', el).textContent = message;
+  busyDepth++;
+  el.hidden = false;
+  try { return await fn(); } finally { if (--busyDepth === 0) el.hidden = true; }
+}
+
+function setFormError(form, message) {
+  const el = $('[data-error]', form);
+  if (!el) return;
+  el.textContent = message || '';
+  el.hidden = !message;
+}
+
+function setFormBusy(form, on) {
+  for (const b of $$('button', form)) {
+    b.disabled = on;
+    if (b.type === 'submit') {
+      if (on) { b.dataset.label = b.textContent; b.textContent = 'Attendere…'; } else if (b.dataset.label) { b.textContent = b.dataset.label; }
+    }
+  }
+}
+
+/**
+ * Apre un <dialog> con un <form>. `submit(formData, form)` restituisce il valore
+ * con cui chiudere; se lancia un errore il messaggio resta nel dialogo.
+ */
+function runDialog(dlg, { init, submit }) {
+  return new Promise((resolve) => {
+    const form = $('form', dlg);
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      form.removeEventListener('submit', onSubmit);
+      dlg.removeEventListener('close', onClose);
+      if (dlg.open) dlg.close();
+      resolve(value);
+    };
+    const onClose = () => finish(null);
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      setFormError(form, '');
+      setFormBusy(form, true);
+      try {
+        const value = await submit(new FormData(form), form);
+        if (value !== undefined) finish(value);
+      } catch (err) {
+        setFormError(form, err?.message || String(err));
+      } finally {
+        setFormBusy(form, false);
+      }
+    };
+    if (dlg.open) dlg.close();
+    form.reset();
+    setFormError(form, '');
+    init?.(form);
+    form.addEventListener('submit', onSubmit);
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+  });
+}
+
+function askPassword({ title, message, verify, remember = true }) {
+  const dlg = $('#dlg-pass');
+  return runDialog(dlg, {
+    init(form) {
+      $('[data-title]', dlg).textContent = title;
+      $('[data-msg]', dlg).textContent = message;
+      $('[data-remember]', dlg).hidden = !remember;
+    },
+    async submit(fd, form) {
+      try {
+        return await verify(String(fd.get('pw')), remember && form.remember.checked);
+      } catch (e) {
+        form.pw.select();
+        if (e?.name === 'OperationError') throw new Error('Password errata, riprova.');
+        throw e;
+      }
+    },
+  });
+}
+
+function askNewPassword({ title, message, min = 8 }) {
+  const dlg = $('#dlg-newpass');
+  return runDialog(dlg, {
+    init(form) {
+      $('[data-title]', dlg).textContent = title;
+      $('[data-msg]', dlg).textContent = message;
+      form.pw1.minLength = min;
+    },
+    submit(fd) {
+      const pw = String(fd.get('pw1'));
+      if (pw.length < min) throw new Error(`La password deve avere almeno ${min} caratteri.`);
+      if (pw !== fd.get('pw2')) throw new Error('Le due password non coincidono.');
+      return pw;
+    },
+  });
+}
+
+function confirmBox({ title, message, ok = 'Conferma', danger = false, cancel = true }) {
+  const dlg = $('#dlg-confirm');
+  return runDialog(dlg, {
+    init() {
+      $('[data-title]', dlg).textContent = title;
+      $('[data-msg]', dlg).textContent = message;
+      const okBtn = $('[data-ok]', dlg);
+      okBtn.textContent = ok;
+      okBtn.classList.toggle('danger', danger);
+      okBtn.classList.toggle('primary', !danger);
+      $('[data-cancel]', dlg).hidden = !cancel;
+    },
+    submit: () => true,
+  }).then(Boolean);
+}
+
+/* ============================== navigazione ============================== */
+
+const VIEWS = ['home', 'result', 'scan', 'admin'];
+
+function showView(name) {
+  for (const v of VIEWS) $(`#view-${v}`).hidden = v !== name;
+  for (const a of $$('.nav a')) a.classList.toggle('active', a.dataset.nav === name);
+  window.scrollTo(0, 0);
+}
+
+function route() {
+  stopScan();
+  const hash = location.hash.slice(1);
+  const k = new URLSearchParams(hash).get('k');
+  if (k) return showResult(k);
+  if (hash === 'scan') return showScan();
+  if (hash === 'admin') return showAdmin();
+  showHome();
+}
+
+function showHome() {
+  showView('home');
+  $('#home-foot').hidden = !store.get(LS_OP);
+}
+
+/* ============================== lettura PIN ============================== */
+
+let lookupSeq = 0;
+
+function setResult(state) {
+  for (const el of $$('#view-result [data-state]')) el.hidden = el.dataset.state !== state;
+}
+
+function showResultError(title, message) {
+  showView('result');
+  $('#res-err-title').textContent = title;
+  $('#res-err-msg').textContent = message;
+  setResult('error');
+}
+
+async function showResult(k) {
+  showView('result');
+  const seq = ++lookupSeq;
+  setResult('loading');
+  try {
+    const secret = parseSecret(k);
+    if (!secret) throw new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
+    const id = await lookupId(secret);
+    const file = await loadDbForLookup();
+    if (!file) throw new UserError('Archivio non disponibile', "L'archivio delle targhe non è ancora stato creato.");
+    const box = file.entries?.[id];
+    if (!box) {
+      throw new UserError('QR non riconosciuto',
+        "Questo QR non corrisponde a nessuna targa in archivio: potrebbe essere stato rigenerato o eliminato.\nSe la targa è appena stata aggiunta, riprova tra un paio di minuti.");
+    }
+    const open = async (opKey) => unseal(await entryKey(secret, opKey), box, id);
+    const data = file.op ? await withOperatorKey(file.op, open) : await open(null);
+    if (seq !== lookupSeq) return;
+    $('#res-plate').textContent = data.plate;
+    $('#res-pin').textContent = data.pin;
+    setResult('ok');
+    buzz(40);
+  } catch (e) {
+    if (seq !== lookupSeq) return;
+    if (e instanceof Cancelled) return showResultError('PIN non mostrato', 'Serve la password di accesso per vedere il PIN.');
+    if (e?.name === 'OperationError') return showResultError('Dati non leggibili', 'Non è stato possibile decifrare questa voce.');
+    showResultError(e.title || 'Errore', e.message || String(e));
+  }
+}
+
+/** Prova la chiave operatori in memoria o salvata; altrimenti chiede la password. */
+async function withOperatorKey(op, open) {
+  const stored = store.get(LS_OP);
+  const candidates = [];
+  if (session.op?.salt === op.salt) candidates.push(session.op.key);
+  if (stored?.salt === op.salt) candidates.push(b64ToBytes(stored.key));
+  for (const key of candidates) {
+    try {
+      const data = await open(key);
+      session.op = { salt: op.salt, key };
+      return data;
+    } catch { /* chiave non più valida */ }
+  }
+  if (stored) store.set(LS_OP, null);
+  const data = await askPassword({
+    title: 'Password di accesso',
+    message: "Per vedere il PIN inserisci la password che ti ha dato l'amministratore.",
+    async verify(pw, remember) {
+      const key = await pbkdf2(pw, b64ToBytes(op.salt), op.iter);
+      const result = await open(key);
+      session.op = { salt: op.salt, key };
+      store.set(LS_OP, remember ? { salt: op.salt, key: bytesToB64(key) } : null);
+      return result;
+    },
+  });
+  if (data == null) throw new Cancelled();
+  return data;
+}
+
+/* ============================== scanner ============================== */
+
+const scan = { stream: null, timer: 0, detector: null };
+const scanCanvas = document.createElement('canvas');
+
+function setScanStatus(text, warn = false) {
+  const el = $('#scan-status');
+  el.textContent = text;
+  el.classList.toggle('warn', warn);
+}
+
+async function getDetector() {
+  try {
+    if ('BarcodeDetector' in window && (await window.BarcodeDetector.getSupportedFormats()).includes('qr_code')) {
+      return new window.BarcodeDetector({ formats: ['qr_code'] });
+    }
+  } catch { /* non supportato */ }
+  return null;
+}
+
+async function showScan() {
+  showView('scan');
+  setScanStatus('Avvio fotocamera…');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setScanStatus('Fotocamera non disponibile qui: usa «Usa una foto».', true);
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      audio: false,
+    });
+    if (location.hash !== '#scan') { stream.getTracks().forEach((t) => t.stop()); return; }
+    stopScan();
+    scan.stream = stream;
+    const video = $('#scan-video');
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+    scan.detector = await getDetector();
+    if (!scan.detector) await loadScript('lib/jsQR.js');
+    setScanStatus('Inquadra il QR code');
+    scanTick();
+  } catch (e) {
+    setScanStatus(e?.name === 'NotAllowedError'
+      ? "Accesso alla fotocamera negato. Consentilo nelle impostazioni del browser oppure usa «Usa una foto»."
+      : 'Impossibile avviare la fotocamera: usa «Usa una foto».', true);
+  }
+}
+
+function stopScan() {
+  clearTimeout(scan.timer);
+  if (scan.stream) scan.stream.getTracks().forEach((t) => t.stop());
+  scan.stream = null;
+  const video = $('#scan-video');
+  if (video) video.srcObject = null;
+}
+
+async function decodeFrom(source, width, height, { maxDim = 800, inversion = 'dontInvert' } = {}) {
+  if (!window.jsQR) await loadScript('lib/jsQR.js');
+  const scale = Math.min(1, maxDim / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  scanCanvas.width = w;
+  scanCanvas.height = h;
+  const ctx = scanCanvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0, w, h);
+  const img = ctx.getImageData(0, 0, w, h);
+  return window.jsQR(img.data, w, h, { inversionAttempts: inversion })?.data || null;
+}
+
+async function scanTick() {
+  if (!scan.stream) return;
+  const video = $('#scan-video');
+  let text = null;
+  if (video.readyState >= 2 && video.videoWidth) {
+    try {
+      text = scan.detector
+        ? (await scan.detector.detect(video))[0]?.rawValue || null
+        : await decodeFrom(video, video.videoWidth, video.videoHeight, { maxDim: 720 });
+    } catch { /* fotogramma non leggibile */ }
+  }
+  if (!scan.stream) return;
+  if (text) { onScanned(text); return; }
+  scan.timer = setTimeout(scanTick, 120);
+}
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new UserError('Immagine non leggibile', 'Il file scelto non è un\'immagine valida.'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+async function onPhoto(file) {
+  if (!file) return;
+  stopScan();
+  try {
+    const text = await withBusy('Lettura del QR…', async () => {
+      const img = await loadImage(file);
+      try {
+        const detector = await getDetector();
+        if (detector) {
+          const found = (await detector.detect(img).catch(() => []))[0]?.rawValue;
+          if (found) return found;
+        }
+        for (const maxDim of [1600, 1000, 600]) {
+          const found = await decodeFrom(img, img.naturalWidth, img.naturalHeight, { maxDim, inversion: 'attemptBoth' });
+          if (found) return found;
+        }
+        return null;
+      } finally {
+        URL.revokeObjectURL(img.src);
+      }
+    });
+    if (!text) {
+      showResultError('QR non trovato', 'Non ho trovato un QR code nella foto. Riprova inquadrandolo da vicino, dritto e ben illuminato.');
+      return;
+    }
+    onScanned(text);
+  } catch (e) {
+    showResultError(e.title || 'Errore', e.message || String(e));
+  }
+}
+
+function onScanned(text) {
+  stopScan();
+  buzz(60);
+  let k = null;
+  try { k = new URLSearchParams(new URL(text).hash.slice(1)).get('k'); } catch { /* non è un URL */ }
+  if (!k) {
+    showResultError('QR non riconosciuto', `Questo QR non appartiene a questa app.\nContenuto: ${text.slice(0, 120)}`);
+    return;
+  }
+  if (location.hash === `#k=${k}`) route();
+  else location.hash = `k=${k}`;
+}
+
+/* ============================== QR code ============================== */
+
+async function makeQr(text) {
+  if (!window.qrcode) await loadScript('lib/qrcode.js');
+  const qr = window.qrcode(0, 'Q');
+  qr.addData(text);
+  qr.make();
+  return qr;
+}
+
+async function qrSvg(text, margin = 2) {
+  const qr = await makeQr(text);
+  const n = qr.getModuleCount();
+  let d = '';
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n;) {
+      if (!qr.isDark(r, c)) { c++; continue; }
+      let e = c;
+      while (e < n && qr.isDark(r, e)) e++;
+      d += `M${c + margin} ${r + margin}h${e - c}v1h-${e - c}z`;
+      c = e;
+    }
+  }
+  const size = n + margin * 2;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges" role="img" aria-label="QR code"><rect width="${size}" height="${size}" fill="#fff"/><path fill="#000" d="${d}"/></svg>`;
+}
+
+async function qrPngBlob(item) {
+  const qr = await makeQr(qrUrl(item.s));
+  const n = qr.getModuleCount();
+  const margin = 4;
+  const cell = 12;
+  const qrPx = (n + margin * 2) * cell;
+  const textH = Math.round(qrPx * 0.22);
+  const canvas = document.createElement('canvas');
+  canvas.width = qrPx;
+  canvas.height = qrPx + textH;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + margin) * cell, (r + margin) * cell, cell, cell);
+  g.font = `800 ${Math.round(textH * 0.56)}px "Arial Narrow", "Roboto Condensed", Arial, sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(item.plate, qrPx / 2, qrPx + textH * 0.36, qrPx - 2 * margin * cell);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+}
+
+/* ============================== gestione ============================== */
+
+const admin = { index: null, selected: new Set(), revealed: new Set() };
+
+function adminPanel(name) {
+  for (const p of $$('#view-admin [data-panel]')) p.hidden = p.dataset.panel !== name;
+}
+
+function adminMessage(title, text, { retry = 'Riprova' } = {}) {
+  $('#admin-msg-title').textContent = title;
+  $('#admin-msg-text').textContent = text;
+  $('#btn-admin-retry').textContent = retry;
+  adminPanel('message');
+}
+
+function fillSetup(error = '') {
+  const form = $('#form-setup');
+  const cfg = gh.cfg || {};
+  const detected = detectRepo();
+  form.token.value = cfg.token || '';
+  form.owner.value = cfg.owner || detected.owner;
+  form.repo.value = cfg.repo || detected.repo;
+  form.branch.value = cfg.branchSet ? cfg.branch : '';
+  $('#btn-setup-cancel').hidden = !cfg.token;
+  setFormError(form, error);
+  adminPanel('setup');
+}
+
+/** Apre l'elenco amministratore: chiave in memoria, salvata, oppure password. */
+async function openIndex(file) {
+  const a = file.admin;
+  const attempt = async (key) => {
+    const idx = await unseal(key, a, 'admin');
+    session.admin = { salt: a.salt, iter: a.iter, key };
+    return normalizeIndex(idx);
+  };
+  const stored = store.get(LS_ADMIN);
+  const candidates = [];
+  if (session.admin?.salt === a.salt) candidates.push(session.admin.key);
+  if (stored?.salt === a.salt) candidates.push(b64ToBytes(stored.key));
+  for (const key of candidates) {
+    try { return await attempt(key); } catch { /* chiave non valida */ }
+  }
+  const idx = await askPassword({
+    title: 'Password amministratore',
+    message: "Inserisci la password amministratore per aprire l'archivio.",
+    async verify(pw, remember) {
+      const key = await pbkdf2(pw, b64ToBytes(a.salt), a.iter);
+      const result = await attempt(key);
+      store.set(LS_ADMIN, remember ? { salt: a.salt, key: bytesToB64(key) } : null);
+      return result;
+    },
+  });
+  if (idx == null) throw new Cancelled();
+  return idx;
+}
+
+async function opKeyForIndex(index, fileOp) {
+  if (!index.opPassword) return null;
+  if (fileOp?.salt) {
+    const cached = session.opAdmin;
+    if (cached?.salt === fileOp.salt && cached.pw === index.opPassword) return cached;
+    const key = await pbkdf2(index.opPassword, b64ToBytes(fileOp.salt), fileOp.iter);
+    return (session.opAdmin = { salt: fileOp.salt, iter: fileOp.iter, key, pw: index.opPassword });
+  }
+  const fresh = await newPasswordKey(index.opPassword);
+  return (session.opAdmin = { ...fresh, pw: index.opPassword });
+}
+
+/**
+ * Legge l'archivio più recente da GitHub, applica `fn` e lo riscrive.
+ * In caso di conflitto (modifica da un altro dispositivo) riprova da capo.
+ */
+async function mutate(label, fn) {
+  return withBusy(label, async () => {
+    for (let attempt = 1; ; attempt++) {
+      const remote = await gh.getDb();
+      if (!remote) throw new Error("Archivio non trovato nel repository: ricarica la pagina.");
+      const index = await openIndex(remote.file);
+      const ctx = { index, admin: session.admin, op: await opKeyForIndex(index, remote.file.op) };
+      const result = await fn(ctx);
+      const file = await buildFile(ctx);
+      try {
+        await gh.putDb(file, remote.sha);
+      } catch (e) {
+        if (e.status === 409 && attempt < 4) { await sleep(700 * attempt); continue; }
+        throw e;
+      }
+      admin.index = ctx.index;
+      session.admin = ctx.admin;
+      if (store.get(LS_ADMIN)) store.set(LS_ADMIN, { salt: ctx.admin.salt, key: bytesToB64(ctx.admin.key) });
+      if (ctx.op) session.op = { salt: ctx.op.salt, key: ctx.op.key };
+      return result;
+    }
+  });
+}
+
+function handleActionError(e) {
+  if (e instanceof Cancelled) return;
+  if (e?.status === 401) { toast(e.message, 'error'); fillSetup(e.message); return; }
+  toast(e?.message || String(e), 'error');
+}
+
+let adminSeq = 0;
+async function showAdmin() {
+  showView('admin');
+  const seq = ++adminSeq;
+  if (!gh.cfg?.token) { fillSetup(); return; }
+  if (!admin.index) adminPanel('loading');
+  try {
+    const remote = await gh.getDb();
+    if (seq !== adminSeq) return;
+    if (!remote) { admin.index = null; adminPanel('create'); return; }
+    admin.index = await openIndex(remote.file);
+    if (seq !== adminSeq) return;
+    adminPanel('main');
+    renderList();
+  } catch (e) {
+    if (seq !== adminSeq) return;
+    if (e instanceof Cancelled) { admin.index = null; adminMessage('Archivio bloccato', 'Serve la password amministratore per aprire l\'elenco delle targhe.', { retry: 'Sblocca' }); return; }
+    if (e?.status === 401) { fillSetup(e.message); return; }
+    adminMessage('Impossibile aprire l\'archivio', e.message || String(e));
+  }
+}
+
+function sortedItems() {
+  return [...admin.index.items].sort((a, b) => a.plate.localeCompare(b.plate, 'it', { numeric: true }));
+}
+
+function visibleItems() {
+  const raw = $('#search').value.trim();
+  const q = raw.toUpperCase();
+  const qPlate = normPlate(raw);
+  return sortedItems().filter((it) => !raw || (qPlate && it.plate.includes(qPlate)) || (it.note || '').toUpperCase().includes(q));
+}
+
+function renderList() {
+  if (!admin.index) return;
+  const ids = new Set(admin.index.items.map((it) => it.id));
+  for (const id of admin.selected) if (!ids.has(id)) admin.selected.delete(id);
+
+  const items = visibleItems();
+  $('#count').textContent = admin.index.items.length;
+  $('#plates').innerHTML = items.map((it) => {
+    const sel = admin.selected.has(it.id);
+    const shown = admin.revealed.has(it.id);
+    return `<li class="plate-row${sel ? ' selected' : ''}" data-id="${esc(it.id)}">
+      <input type="checkbox" data-act="select" aria-label="Seleziona ${esc(it.plate)}"${sel ? ' checked' : ''}>
+      <div class="info">
+        <span class="mini-plate">${esc(it.plate)}</span>
+        <button type="button" class="pin-toggle" data-act="pin" title="Mostra o nascondi il PIN">${shown ? esc(it.pin) : '••••'}</button>
+        ${it.note ? `<span class="note">${esc(it.note)}</span>` : ''}
+      </div>
+      <div class="actions">
+        <button type="button" class="btn small" data-act="qr">QR</button>
+        <button type="button" class="btn small ghost" data-act="edit">Modifica</button>
+        <button type="button" class="btn small ghost danger" data-act="del">Elimina</button>
+      </div>
+    </li>`;
+  }).join('');
+
+  const empty = $('#empty');
+  if (!admin.index.items.length) {
+    empty.textContent = 'Nessuna targa in archivio. Premi «+ Aggiungi» oppure «Importa».';
+    empty.hidden = false;
+  } else if (!items.length) {
+    empty.textContent = 'Nessuna targa corrisponde alla ricerca.';
+    empty.hidden = false;
+  } else {
+    empty.hidden = true;
+  }
+  updateSelectionUi();
+}
+
+function updateSelectionUi() {
+  const visible = visibleItems();
+  const n = admin.selected.size;
+  const all = $('#chk-all');
+  const selVisible = visible.filter((it) => admin.selected.has(it.id)).length;
+  all.checked = visible.length > 0 && selVisible === visible.length;
+  all.indeterminate = selVisible > 0 && selVisible < visible.length;
+  $('#btn-print').textContent = n ? `Stampa QR (${n})` : 'Stampa QR (tutte)';
+}
+
+const findItem = (id) => admin.index?.items.find((it) => it.id === id);
+
+function editEntry(item) {
+  const dlg = $('#dlg-entry');
+  return runDialog(dlg, {
+    init(form) {
+      $('[data-title]', dlg).textContent = item ? 'Modifica targa' : 'Nuova targa';
+      form.plate.value = item?.plate || '';
+      form.pin.value = item?.pin || '';
+      form.note.value = item?.note || '';
+      $('[data-gen]', dlg).onclick = () => { form.pin.value = randomPin(); };
+    },
+    submit(fd) {
+      const plate = normPlate(fd.get('plate'));
+      const pin = String(fd.get('pin')).trim();
+      const note = String(fd.get('note')).trim();
+      if (!plate) throw new Error('Inserisci la targa.');
+      if (plate.length > 16) throw new Error('La targa è troppo lunga.');
+      if (!pin) throw new Error('Inserisci il PIN.');
+      if (admin.index.items.some((x) => x.plate === plate && x.id !== item?.id)) throw new Error(`La targa ${plate} è già in archivio.`);
+      return { plate, pin, note };
+    },
+  });
+}
+
+async function actAdd() {
+  const v = await editEntry(null);
+  if (!v) return;
+  try {
+    const item = await mutate('Salvataggio su GitHub…', ({ index }) => {
+      if (index.items.some((x) => x.plate === v.plate)) throw new Error(`La targa ${v.plate} è già in archivio.`);
+      const now = new Date().toISOString();
+      const it = { id: newId(), s: newSecret(), plate: v.plate, pin: v.pin, note: v.note, created: now, updated: now };
+      index.items.push(it);
+      return it;
+    });
+    renderList();
+    toast(`Targa ${item.plate} aggiunta`);
+    showQr(item.id);
+  } catch (e) { handleActionError(e); }
+}
+
+async function actEdit(id) {
+  const item = findItem(id);
+  if (!item) return;
+  const v = await editEntry(item);
+  if (!v) return;
+  try {
+    await mutate('Salvataggio su GitHub…', ({ index }) => {
+      const it = index.items.find((x) => x.id === id);
+      if (!it) throw new Error('Questa targa è stata eliminata da un altro dispositivo.');
+      if (index.items.some((x) => x.plate === v.plate && x.id !== id)) throw new Error(`La targa ${v.plate} è già in archivio.`);
+      Object.assign(it, v, { updated: new Date().toISOString() });
+    });
+    renderList();
+    toast('Modifiche salvate');
+  } catch (e) { handleActionError(e); }
+}
+
+async function actDelete(id) {
+  const item = findItem(id);
+  if (!item) return;
+  const ok = await confirmBox({ title: `Eliminare ${item.plate}?`, message: 'Il suo QR smetterà di funzionare.', ok: 'Elimina', danger: true });
+  if (!ok) return;
+  try {
+    await mutate('Eliminazione…', ({ index }) => { index.items = index.items.filter((x) => x.id !== id); });
+    admin.selected.delete(id);
+    renderList();
+    toast(`Targa ${item.plate} eliminata`);
+  } catch (e) { handleActionError(e); }
+}
+
+async function actRegen(id) {
+  const item = findItem(id);
+  if (!item) return;
+  const ok = await confirmBox({
+    title: `Rigenerare il QR di ${item.plate}?`,
+    message: "Il QR attuale smetterà di funzionare e dovrai stampare e applicare la nuova etichetta. Utile se un'etichetta è andata persa.",
+    ok: 'Rigenera', danger: true,
+  });
+  if (!ok) return;
+  try {
+    await mutate('Rigenerazione QR…', ({ index }) => {
+      const it = index.items.find((x) => x.id === id);
+      if (!it) throw new Error('Questa targa non esiste più.');
+      it.s = newSecret();
+      it.updated = new Date().toISOString();
+    });
+    renderList();
+    toast('Nuovo QR generato');
+    showQr(id);
+  } catch (e) { handleActionError(e); }
+}
+
+async function showQr(id) {
+  const item = findItem(id);
+  if (!item) return;
+  const dlg = $('#dlg-qr');
+  $('[data-plate]', dlg).textContent = item.plate;
+  $('[data-qr]', dlg).innerHTML = await qrSvg(qrUrl(item.s));
+  const act = (name) => $(`[data-act="${name}"]`, dlg);
+  act('print').onclick = () => { dlg.close(); printFlow([item]); };
+  act('png').onclick = async () => download(await qrPngBlob(item), `QR_${item.plate}.png`);
+  const shareBtn = act('share');
+  shareBtn.hidden = !navigator.canShare?.({ files: [new File([''], 'x.png', { type: 'image/png' })] });
+  shareBtn.onclick = async () => {
+    const file = new File([await qrPngBlob(item)], `QR_${item.plate}.png`, { type: 'image/png' });
+    try { await navigator.share({ files: [file], title: `QR ${item.plate}` }); } catch { /* annullato */ }
+  };
+  act('test').onclick = () => { dlg.close(); location.hash = `k=${item.s}`; };
+  act('regen').onclick = () => { dlg.close(); actRegen(id); };
+  if (!dlg.open) dlg.showModal();
+}
+
+async function printFlow(items) {
+  if (!items.length) { toast('Nessuna targa da stampare'); return; }
+  const dlg = $('#dlg-print');
+  const prefs = store.get(LS_PRINT) || {};
+  const opts = await runDialog(dlg, {
+    init(form) {
+      $('[data-info]', dlg).textContent = items.length === 1 ? `Etichetta per ${items[0].plate}.` : `${items.length} etichette, ordinate per targa.`;
+      if (prefs.size) form.size.value = prefs.size;
+      if (prefs.caption != null) form.caption.checked = prefs.caption;
+    },
+    submit: (fd) => ({ size: String(fd.get('size')), caption: fd.get('caption') === 'on' }),
+  });
+  if (!opts) return;
+  store.set(LS_PRINT, opts);
+  const area = $('#print-area');
+  area.style.setProperty('--qr', `${opts.size}mm`);
+  const labels = [];
+  for (const it of items) {
+    labels.push(`<div class="lbl">${await qrSvg(qrUrl(it.s), 1)}<div class="lbl-plate">${esc(it.plate)}</div>${opts.caption ? '<div class="lbl-cap">Scansiona per il PIN</div>' : ''}</div>`);
+  }
+  area.innerHTML = labels.join('');
+  await sleep(60);
+  window.print();
+}
+
+function parseImport(text) {
+  const rows = [];
+  const errors = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    const l = line.trim();
+    if (!l) return;
+    let parts = l.split(/[;\t,]/).map((p) => p.trim().replace(/^"(.*)"$/, '$1'));
+    if (parts.length < 2) {
+      const m = l.match(/^(.+?)\s+(\S+)$/);
+      parts = m ? [m[1], m[2]] : parts;
+    }
+    const plate = normPlate(parts[0]);
+    const pin = (parts[1] || '').trim();
+    if (i === 0 && /targa/i.test(parts[0]) && /pin/i.test(parts[1] || '')) return; // intestazione
+    if (!plate || !pin) { errors.push(`Riga ${i + 1}: «${l.slice(0, 40)}»`); return; }
+    rows.push({ plate, pin, note: (parts.slice(2).join(' ') || '').trim() });
+  });
+  return { rows, errors };
+}
+
+async function actImport() {
+  const dlg = $('#dlg-import');
+  const parsed = await runDialog(dlg, {
+    submit(fd) {
+      const { rows, errors } = parseImport(String(fd.get('rows')));
+      if (errors.length) throw new Error(`Righe non valide (servono almeno targa e PIN):\n${errors.slice(0, 5).join('\n')}`);
+      if (!rows.length) throw new Error('Nessuna riga da importare.');
+      const plates = rows.map((r) => r.plate);
+      const dup = plates.find((p, i) => plates.indexOf(p) !== i);
+      if (dup) throw new Error(`La targa ${dup} compare più volte.`);
+      return { rows, update: fd.get('update') === 'on' };
+    },
+  });
+  if (!parsed) return;
+  try {
+    const res = await mutate(`Importazione di ${parsed.rows.length} targhe…`, ({ index }) => {
+      const out = { added: 0, updated: 0, skipped: 0 };
+      const now = new Date().toISOString();
+      for (const r of parsed.rows) {
+        const it = index.items.find((x) => x.plate === r.plate);
+        if (!it) {
+          index.items.push({ id: newId(), s: newSecret(), plate: r.plate, pin: r.pin, note: r.note, created: now, updated: now });
+          out.added++;
+        } else if (parsed.update) {
+          it.pin = r.pin;
+          if (r.note) it.note = r.note;
+          it.updated = now;
+          out.updated++;
+        } else {
+          out.skipped++;
+        }
+      }
+      return out;
+    });
+    renderList();
+    toast(`Aggiunte ${res.added}, aggiornate ${res.updated}${res.skipped ? `, ignorate ${res.skipped}` : ''}`);
+  } catch (e) { handleActionError(e); }
+}
+
+function csvCell(v) {
+  let s = String(v ?? '');
+  if (/^[=+\-@]/.test(s)) s = `'${s}`;
+  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function actExport() {
+  const rows = [['Targa', 'PIN', 'Nota', 'Link QR'], ...sortedItems().map((it) => [it.plate, it.pin, it.note || '', qrUrl(it.s)])];
+  const csv = '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
+  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `qr-targhe-${new Date().toISOString().slice(0, 10)}.csv`);
+}
+
+function openSettings() {
+  const dlg = $('#dlg-settings');
+  const cfg = gh.cfg;
+  const hasOp = !!admin.index?.opPassword;
+  $('[data-repo]', dlg).textContent = `${cfg.owner}/${cfg.repo} · branch ${cfg.branch}`;
+  $('[data-op-status]', dlg).textContent = hasOp
+    ? 'Attiva: chi scansiona deve inserire la password (una volta per dispositivo).'
+    : 'Non attiva: chi scansiona un QR vede subito il PIN.';
+  const act = (name) => $(`[data-act="${name}"]`, dlg);
+  act('op-set').textContent = hasOp ? 'Cambia' : 'Attiva';
+  act('op-show').hidden = !hasOp;
+  act('op-off').hidden = !hasOp;
+
+  const run = (fn) => () => { dlg.close(); fn(); };
+  act('reconnect').onclick = run(() => fillSetup());
+  act('export').onclick = () => actExport();
+  act('admin-pw').onclick = run(async () => {
+    const pw = await askNewPassword({ title: 'Nuova password amministratore', message: 'Andrà inserita di nuovo sugli altri dispositivi di gestione.', min: 8 });
+    if (!pw) return;
+    try {
+      await mutate('Cambio password…', async (ctx) => { ctx.admin = await newPasswordKey(pw); });
+      toast('Password amministratore aggiornata');
+    } catch (e) { handleActionError(e); }
+  });
+  act('op-set').onclick = run(async () => {
+    const pw = await askNewPassword({
+      title: 'Password per chi scansiona',
+      message: 'Comunicala a chi deve leggere i PIN. Chi aveva memorizzato quella vecchia dovrà inserire la nuova. I QR già stampati restano validi.',
+      min: 4,
+    });
+    if (!pw) return;
+    try {
+      await mutate('Aggiornamento…', async (ctx) => {
+        ctx.index.opPassword = pw;
+        const fresh = await newPasswordKey(pw);
+        ctx.op = session.opAdmin = { ...fresh, pw };
+      });
+      toast('Password per chi scansiona attivata');
+    } catch (e) { handleActionError(e); }
+  });
+  act('op-show').onclick = run(() => confirmBox({ title: 'Password per chi scansiona', message: admin.index?.opPassword || '', ok: 'Chiudi', cancel: false }));
+  act('op-off').onclick = run(async () => {
+    const ok = await confirmBox({ title: 'Disattivare la password?', message: 'Chiunque fotografi un QR ne vedrà subito il PIN.', ok: 'Disattiva', danger: true });
+    if (!ok) return;
+    try {
+      await mutate('Aggiornamento…', (ctx) => { ctx.index.opPassword = null; ctx.op = null; });
+      toast('Password per chi scansiona disattivata');
+    } catch (e) { handleActionError(e); }
+  });
+  act('logout').onclick = run(async () => {
+    const ok = await confirmBox({
+      title: 'Uscire da questo dispositivo?',
+      message: 'Verranno cancellati da questo dispositivo il token GitHub e le password memorizzate. I dati su GitHub non vengono toccati.',
+      ok: 'Esci', danger: true,
+    });
+    if (!ok) return;
+    for (const k of [LS_GH, LS_ADMIN, LS_OP]) store.set(k, null);
+    session.admin = session.op = session.opAdmin = null;
+    admin.index = null;
+    admin.selected.clear();
+    toast('Dispositivo scollegato');
+    location.hash = '';
+  });
+  dlg.showModal();
+}
+
+/* ============================== avvio ============================== */
+
+function wire() {
+  window.addEventListener('hashchange', route);
+  document.addEventListener('click', (e) => {
+    const closer = e.target.closest('[data-close]');
+    if (closer) closer.closest('dialog')?.close();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopScan();
+    else if (location.hash === '#scan' && !scan.stream) showScan();
+  });
+
+  for (const input of $$('[data-photo]')) {
+    input.addEventListener('change', () => { const f = input.files?.[0]; input.value = ''; onPhoto(f); });
+  }
+
+  $('#btn-copy-pin').onclick = async () => { if (await copyText($('#res-pin').textContent)) toast('PIN copiato'); };
+  $('#btn-result-retry').onclick = () => route();
+  $('#btn-forget-op').onclick = () => { store.set(LS_OP, null); session.op = null; $('#home-foot').hidden = true; toast('Password dimenticata'); };
+
+  let installEvent = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; $('#btn-install').hidden = false; });
+  $('#btn-install').onclick = async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice.catch(() => {}); installEvent = null; $('#btn-install').hidden = true; };
+
+  // collegamento GitHub
+  $('#form-setup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const cfg = { token: form.token.value.trim(), owner: form.owner.value.trim(), repo: form.repo.value.trim(), branch: form.branch.value.trim() };
+    setFormError(form, '');
+    setFormBusy(form, true);
+    try {
+      const info = await gh.req('', { cfg });
+      const branch = cfg.branch || info.default_branch;
+      try {
+        await gh.req(`/branches/${branch.split('/').map(encodeURIComponent).join('/')}`, { cfg });
+      } catch (err) {
+        if (err.status === 404) throw new Error(`Il branch «${branch}» non esiste nel repository.`);
+        throw err;
+      }
+      store.set(LS_GH, { ...cfg, branch, branchSet: !!cfg.branch });
+      admin.index = null;
+      toast('Repository collegato');
+      showAdmin();
+    } catch (err) {
+      setFormError(form, err.message);
+    } finally {
+      setFormBusy(form, false);
+    }
+  });
+
+  // creazione archivio
+  const createForm = $('#form-create');
+  createForm.useOp.addEventListener('change', () => { $('[data-op]', createForm).hidden = !createForm.useOp.checked; });
+  createForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const pw = form.pw1.value;
+    const opPw = form.useOp.checked ? form.op.value.trim() : '';
+    setFormError(form, '');
+    if (pw.length < 8) return setFormError(form, 'La password amministratore deve avere almeno 8 caratteri.');
+    if (pw !== form.pw2.value) return setFormError(form, 'Le due password non coincidono.');
+    if (form.useOp.checked && opPw.length < 4) return setFormError(form, 'La password per chi scansiona deve avere almeno 4 caratteri.');
+    setFormBusy(form, true);
+    try {
+      await withBusy('Creazione archivio…', async () => {
+        if (await gh.getDb()) throw new Error("Nel repository esiste già un archivio: ricarica la pagina.");
+        const adminKey = await newPasswordKey(pw);
+        const index = { v: 1, opPassword: opPw || null, items: [] };
+        let op = null;
+        if (opPw) op = session.opAdmin = { ...(await newPasswordKey(opPw)), pw: opPw };
+        await gh.putDb(await buildFile({ index, admin: adminKey, op }), null);
+        session.admin = adminKey;
+        store.set(LS_ADMIN, { salt: adminKey.salt, key: bytesToB64(adminKey.key) });
+        admin.index = index;
+      });
+      form.reset();
+      $('[data-op]', form).hidden = true;
+      toast('Archivio creato');
+      adminPanel('main');
+      renderList();
+    } catch (err) {
+      setFormError(form, err.message);
+    } finally {
+      setFormBusy(form, false);
+    }
+  });
+
+  $('#btn-admin-retry').onclick = () => showAdmin();
+  $('#btn-setup-cancel').onclick = () => showAdmin();
+  // un clic sulla voce di menu già attiva ricarica la vista
+  for (const a of $$('.topbar a')) {
+    a.addEventListener('click', () => { if ((a.getAttribute('href') || '#') === (location.hash || '#')) route(); });
+  }
+  $('#btn-admin-reconnect').onclick = () => fillSetup();
+
+  // elenco
+  $('#btn-add').onclick = () => actAdd();
+  $('#btn-import').onclick = () => actImport();
+  $('#btn-settings').onclick = () => openSettings();
+  $('#search').addEventListener('input', () => renderList());
+  $('#chk-all').addEventListener('change', (e) => {
+    for (const it of visibleItems()) e.target.checked ? admin.selected.add(it.id) : admin.selected.delete(it.id);
+    renderList();
+  });
+  $('#btn-print').onclick = () => {
+    const items = admin.selected.size ? sortedItems().filter((it) => admin.selected.has(it.id)) : sortedItems();
+    printFlow(items);
+  };
+  $('#plates').addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    const row = e.target.closest('[data-id]');
+    if (!el || !row) return;
+    const id = row.dataset.id;
+    switch (el.dataset.act) {
+      case 'select':
+        el.checked ? admin.selected.add(id) : admin.selected.delete(id);
+        row.classList.toggle('selected', el.checked);
+        updateSelectionUi();
+        break;
+      case 'pin': {
+        const it = findItem(id);
+        if (admin.revealed.has(id)) admin.revealed.delete(id); else admin.revealed.add(id);
+        el.textContent = admin.revealed.has(id) ? it.pin : '••••';
+        break;
+      }
+      case 'qr': showQr(id); break;
+      case 'edit': actEdit(id); break;
+      case 'del': actDelete(id); break;
+    }
+  });
+}
+
+wire();
+route();
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

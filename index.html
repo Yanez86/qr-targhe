@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>QR Targhe</title>
+  <meta name="description" content="Leggi il PIN associato a una targa scansionando il suo QR code.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'self'">
+  <meta name="theme-color" content="#1f4fd1">
+  <meta name="color-scheme" content="light dark">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="QR Targhe">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#"><img src="icons/icon.svg" alt="" width="30" height="30"><span>QR Targhe</span></a>
+    <nav class="nav">
+      <a href="#scan" data-nav="scan">Scansiona</a>
+      <a href="#admin" data-nav="admin">Gestione</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section class="view" id="view-home">
+      <div class="hero">
+        <img class="hero-icon" src="icons/icon.svg" alt="" width="88" height="88">
+        <h1>Leggi il PIN di una targa</h1>
+        <p class="muted">Inquadra il QR code con la fotocamera del telefono: si aprirà questa pagina con il PIN. In alternativa usa i pulsanti qui sotto.</p>
+        <div class="stack">
+          <a class="btn primary big" href="#scan">Apri lo scanner</a>
+          <label class="btn big">Fotografa il QR<input class="sr-only" type="file" accept="image/*" capture="environment" data-photo></label>
+          <button class="btn big ghost" type="button" id="btn-install" hidden>Installa l'app sul telefono</button>
+        </div>
+      </div>
+      <p class="foot" id="home-foot" hidden>
+        <button type="button" class="linklike" id="btn-forget-op">Dimentica la password di accesso su questo dispositivo</button>
+      </p>
+    </section>
+
+    <!-- RISULTATO -->
+    <section class="view" id="view-result" hidden>
+      <div data-state="loading" class="center pad">
+        <div class="spinner"></div>
+        <p class="muted">Ricerca in corso…</p>
+      </div>
+      <div data-state="ok" class="result" hidden>
+        <div class="plate" aria-label="Targa">
+          <span class="plate-band"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="#ffd400"><circle cx="10" cy="3" r="1.1"/><circle cx="13.5" cy="3.94" r="1.1"/><circle cx="16.06" cy="6.5" r="1.1"/><circle cx="17" cy="10" r="1.1"/><circle cx="16.06" cy="13.5" r="1.1"/><circle cx="13.5" cy="16.06" r="1.1"/><circle cx="10" cy="17" r="1.1"/><circle cx="6.5" cy="16.06" r="1.1"/><circle cx="3.94" cy="13.5" r="1.1"/><circle cx="3" cy="10" r="1.1"/><circle cx="3.94" cy="6.5" r="1.1"/><circle cx="6.5" cy="3.94" r="1.1"/></g></svg><b>I</b></span>
+          <span class="plate-text" id="res-plate"></span>
+          <span class="plate-band right"></span>
+        </div>
+        <p class="pin-label">PIN</p>
+        <output class="pin" id="res-pin"></output>
+        <div class="stack narrow">
+          <button class="btn" type="button" id="btn-copy-pin">Copia PIN</button>
+          <a class="btn primary" href="#scan">Scansiona un altro QR</a>
+        </div>
+      </div>
+      <div data-state="error" class="card msg-card" hidden>
+        <div class="msg-icon" aria-hidden="true">!</div>
+        <h2 id="res-err-title"></h2>
+        <p class="muted pre" id="res-err-msg"></p>
+        <div class="stack narrow">
+          <button class="btn" type="button" id="btn-result-retry">Riprova</button>
+          <a class="btn primary" href="#scan">Scansiona di nuovo</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCANNER -->
+    <section class="view" id="view-scan" hidden>
+      <div class="scanner">
+        <video id="scan-video" playsinline muted autoplay></video>
+        <div class="scan-frame" aria-hidden="true"></div>
+        <p class="scan-status" id="scan-status">Avvio fotocamera…</p>
+      </div>
+      <div class="row center-row">
+        <label class="btn">Usa una foto<input class="sr-only" type="file" accept="image/*" data-photo></label>
+        <a class="btn" href="#">Annulla</a>
+      </div>
+    </section>
+
+    <!-- GESTIONE -->
+    <section class="view" id="view-admin" hidden>
+      <div data-panel="loading" class="center pad" hidden>
+        <div class="spinner"></div>
+        <p class="muted">Apertura archivio…</p>
+      </div>
+
+      <div data-panel="message" class="card msg-card" hidden>
+        <div class="msg-icon" aria-hidden="true">!</div>
+        <h2 id="admin-msg-title"></h2>
+        <p class="muted pre" id="admin-msg-text"></p>
+        <div class="stack narrow">
+          <button class="btn primary" type="button" id="btn-admin-retry">Riprova</button>
+          <button class="btn" type="button" id="btn-admin-reconnect">Modifica collegamento GitHub</button>
+        </div>
+      </div>
+
+      <div data-panel="setup" class="card" hidden>
+        <h2>Collega il repository GitHub</h2>
+        <p class="muted">Per aggiungere o modificare le targhe l'app salva l'archivio (cifrato) nel repository usando un token personale. Il token resta solo su questo dispositivo.</p>
+        <form id="form-setup" class="form" autocomplete="off">
+          <label>Token GitHub
+            <input name="token" type="password" required placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+          </label>
+          <p class="hint"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Crea un token «Fine-grained»</a> con accesso <b>solo a questo repository</b> e permesso <b>Contents: Read and write</b>.</p>
+          <div class="grid2">
+            <label>Proprietario <input name="owner" required autocapitalize="off" spellcheck="false"></label>
+            <label>Repository <input name="repo" required autocapitalize="off" spellcheck="false"></label>
+          </div>
+          <label>Branch <input name="branch" placeholder="quello predefinito del repository" autocapitalize="off" spellcheck="false"></label>
+          <p class="error" data-error hidden></p>
+          <div class="row end">
+            <button class="btn" type="button" id="btn-setup-cancel" hidden>Annulla</button>
+            <button class="btn primary" type="submit">Collega</button>
+          </div>
+        </form>
+      </div>
+
+      <div data-panel="create" class="card" hidden>
+        <h2>Crea l'archivio</h2>
+        <p class="muted">Scegli la <b>password amministratore</b>: serve per aprire l'elenco delle targhe da questo e da altri dispositivi. Se la perdi l'archivio non è recuperabile, quindi conservala con cura.</p>
+        <form id="form-create" class="form">
+          <label>Password amministratore <input name="pw1" type="password" minlength="8" required autocomplete="new-password"></label>
+          <label>Ripeti la password <input name="pw2" type="password" minlength="8" required autocomplete="new-password"></label>
+          <label class="check"><input type="checkbox" name="useOp"> Chiedi una password anche a chi scansiona i QR</label>
+          <label data-op hidden>Password per chi scansiona <input name="op" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <p class="hint">Senza questa password chiunque fotografi un'etichetta ne vede il PIN. Attivala se le etichette restano in vista. Puoi cambiarla in seguito.</p>
+          <p class="error" data-error hidden></p>
+          <button class="btn primary" type="submit">Crea archivio</button>
+        </form>
+      </div>
+
+      <div data-panel="main" hidden>
+        <div class="admin-head">
+          <h2>Targhe <span class="badge" id="count">0</span></h2>
+          <div class="head-actions">
+            <button class="btn icon" type="button" id="btn-settings" title="Impostazioni" aria-label="Impostazioni">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h9M19 6h1M4 12h3M13 12h7M4 18h11M21 18h-1"/><circle cx="16" cy="6" r="2.5"/><circle cx="10" cy="12" r="2.5"/><circle cx="18" cy="18" r="2.5"/></svg>
+            </button>
+            <button class="btn primary" type="button" id="btn-add">+ Aggiungi</button>
+          </div>
+        </div>
+        <input class="search" type="search" id="search" placeholder="Cerca targa o nota…" autocomplete="off" spellcheck="false">
+        <div class="toolbar">
+          <label class="check"><input type="checkbox" id="chk-all"> Seleziona tutte</label>
+          <span class="spacer"></span>
+          <button class="btn small" type="button" id="btn-print">Stampa QR</button>
+          <button class="btn small" type="button" id="btn-import">Importa</button>
+        </div>
+        <ul class="plates" id="plates"></ul>
+        <p class="empty muted" id="empty" hidden></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- area usata solo in stampa -->
+  <div id="print-area"></div>
+
+  <!-- DIALOGHI -->
+  <dialog class="dlg" id="dlg-pass">
+    <form class="form dlg-body">
+      <h2 data-title></h2>
+      <p class="muted" data-msg></p>
+      <label><span class="sr-only">Password</span><input name="pw" type="password" required autocomplete="current-password" placeholder="Password"></label>
+      <label class="check" data-remember><input type="checkbox" name="remember" checked> Ricorda su questo dispositivo</label>
+      <p class="error" data-error hidden></p>
+      <div class="row end">
+        <button class="btn" type="button" data-close>Annulla</button>
+        <button class="btn primary" type="submit">Conferma</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-newpass">
+    <form class="form dlg-body">
+      <h2 data-title></h2>
+      <p class="muted" data-msg></p>
+      <label>Nuova password <input name="pw1" type="password" required autocomplete="new-password"></label>
+      <label>Ripeti la password <input name="pw2" type="password" required autocomplete="new-password"></label>
+      <p class="error" data-error hidden></p>
+      <div class="row end">
+        <button class="btn" type="button" data-close>Annulla</button>
+        <button class="btn primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-entry">
+    <form class="form dlg-body">
+      <h2 data-title></h2>
+      <label>Targa <input name="plate" required autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="AB123CD"></label>
+      <label>PIN
+        <span class="input-row">
+          <input name="pin" required autocomplete="off" spellcheck="false" inputmode="text">
+          <button class="btn" type="button" data-gen>Genera</button>
+        </span>
+      </label>
+      <label>Nota <span class="muted">(facoltativa, visibile solo in gestione)</span> <input name="note" autocomplete="off"></label>
+      <p class="error" data-error hidden></p>
+      <div class="row end">
+        <button class="btn" type="button" data-close>Annulla</button>
+        <button class="btn primary" type="submit">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-qr">
+    <div class="dlg-body center">
+      <span class="mini-plate big" data-plate></span>
+      <div class="qr-box" data-qr></div>
+      <p class="hint">Il QR resta valido anche se cambi il PIN.</p>
+      <div class="grid-actions">
+        <button class="btn" type="button" data-act="print">Stampa</button>
+        <button class="btn" type="button" data-act="png">Scarica PNG</button>
+        <button class="btn" type="button" data-act="share" hidden>Condividi</button>
+        <button class="btn" type="button" data-act="test">Prova</button>
+      </div>
+      <div class="row between">
+        <button class="btn small ghost danger" type="button" data-act="regen">Rigenera QR</button>
+        <button class="btn primary" type="button" data-close>Chiudi</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-print">
+    <form class="form dlg-body">
+      <h2>Stampa etichette QR</h2>
+      <p class="muted" data-info></p>
+      <label>Dimensione del QR
+        <select name="size">
+          <option value="25">Piccola (25 mm)</option>
+          <option value="35" selected>Media (35 mm)</option>
+          <option value="50">Grande (50 mm)</option>
+          <option value="70">Molto grande (70 mm)</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="caption" checked> Aggiungi la scritta «Scansiona per il PIN»</label>
+      <p class="hint">Si apre la stampa del browser: puoi anche scegliere «Salva come PDF».</p>
+      <div class="row end">
+        <button class="btn" type="button" data-close>Annulla</button>
+        <button class="btn primary" type="submit">Stampa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-import">
+    <form class="form dlg-body">
+      <h2>Importa targhe</h2>
+      <p class="muted">Una targa per riga, nel formato <code>TARGA;PIN</code> (facoltativo <code>;NOTA</code>). Vanno bene anche virgola o tabulazione, quindi puoi incollare direttamente da Excel.</p>
+      <textarea name="rows" rows="8" required spellcheck="false" placeholder="AB123CD;1234&#10;EF456GH;5678;Furgone"></textarea>
+      <label class="check"><input type="checkbox" name="update" checked> Se la targa esiste già, aggiorna il PIN</label>
+      <p class="error" data-error hidden></p>
+      <div class="row end">
+        <button class="btn" type="button" data-close>Annulla</button>
+        <button class="btn primary" type="submit">Importa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-settings">
+    <div class="dlg-body">
+      <h2>Impostazioni</h2>
+      <section class="set">
+        <h3>Repository GitHub</h3>
+        <p class="muted" data-repo></p>
+        <button class="btn small" type="button" data-act="reconnect">Modifica collegamento</button>
+      </section>
+      <section class="set">
+        <h3>Password amministratore</h3>
+        <button class="btn small" type="button" data-act="admin-pw">Cambia password</button>
+      </section>
+      <section class="set">
+        <h3>Password per chi scansiona</h3>
+        <p class="muted" data-op-status></p>
+        <div class="row wrap">
+          <button class="btn small" type="button" data-act="op-set"></button>
+          <button class="btn small" type="button" data-act="op-show">Mostra</button>
+          <button class="btn small" type="button" data-act="op-off">Disattiva</button>
+        </div>
+      </section>
+      <section class="set">
+        <h3>Backup</h3>
+        <p class="muted">Esporta l'elenco in chiaro (CSV, si apre con Excel). Conservalo in un posto sicuro.</p>
+        <button class="btn small" type="button" data-act="export">Esporta CSV</button>
+      </section>
+      <section class="set">
+        <h3>Questo dispositivo</h3>
+        <button class="btn small danger" type="button" data-act="logout">Esci e dimentica token e password</button>
+      </section>
+      <div class="row end"><button class="btn primary" type="button" data-close>Chiudi</button></div>
+    </div>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-confirm">
+    <form class="form dlg-body">
+      <h2 data-title></h2>
+      <p class="pre" data-msg></p>
+      <div class="row end">
+        <button class="btn" type="button" data-close data-cancel>Annulla</button>
+        <button class="btn primary" type="submit" data-ok>OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="busy" id="busy" hidden><div class="busy-box"><div class="spinner"></div><p data-msg></p></div></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

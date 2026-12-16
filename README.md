@@ -43,7 +43,7 @@ Il token resta salvato **solo nel browser** del dispositivo su cui lo inserisci 
 - **+ Aggiungi**: targa, PIN (o «Genera» per un PIN casuale a 4 cifre), nota facoltativa.
 - **Importa**: incolla più righe `TARGA;PIN;NOTA` (vanno bene anche virgola o tabulazione, quindi puoi copiare da Excel).
 
-Ogni modifica viene salvata su GitHub come commit. Il sito pubblico si aggiorna in **1–2 minuti**, mentre sul dispositivo di gestione i dati sono subito aggiornati.
+Ogni modifica viene salvata su GitHub come commit. Il sito pubblico si ripubblica in 1–2 minuti, ma **i QR nuovi funzionano subito**: se una voce non c'è ancora sul sito, l'app la cerca direttamente nel repository tramite l'API pubblica di GitHub.
 
 ### Stampare i QR
 - Dal pulsante **QR** di una targa: stampa, scarica il PNG o condividilo.
@@ -57,7 +57,7 @@ Ogni modifica viene salvata su GitHub come commit. Il sito pubblico si aggiorna 
 
 ### Cambiare un PIN, rigenerare o eliminare
 - **Modifica** cambia il PIN: **il QR già stampato resta valido**.
-- **Rigenera QR** (nella finestra del QR) rende inutilizzabile l'etichetta vecchia, ad esempio se è stata persa. Va stampata quella nuova.
+- **Rigenera QR** (nella finestra del QR) rende inutilizzabile l'etichetta vecchia, ad esempio se è stata persa. Va stampata quella nuova. **Non serve per creare il QR**: il QR nasce già quando aggiungi la targa.
 - **Elimina** rimuove la targa: il suo QR smette di funzionare.
 
 ### Impostazioni (icona accanto a «+ Aggiungi»)

@@ -2,7 +2,7 @@
  * Tutto ciò che è dello stesso sito viene preso prima dalla rete (così gli
  * aggiornamenti arrivano subito) e dalla cache solo se la rete manca. */
 
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `qr-targhe-${VERSION}`;
 const SHELL = [
   './',

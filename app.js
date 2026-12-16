@@ -260,6 +260,25 @@ async function loadDbForLookup() {
   return fetchPublicDb();
 }
 
+/**
+ * Copia sempre aggiornata letta dal repository pubblico tramite l'API GitHub,
+ * senza token. Si usa solo se il sito pubblicato non contiene ancora la voce
+ * (GitHub Pages impiega circa un minuto a ripubblicare dopo ogni modifica).
+ */
+async function fetchRepoDb() {
+  const { owner, repo } = gh.cfg?.owner ? gh.cfg : detectRepo();
+  if (!owner || !repo) return null;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${DB_PATH}`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github.raw+json' },
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ============================== interfaccia: helper ============================== */
 
 function toast(message, kind = '') {
@@ -436,12 +455,18 @@ async function showResult(k) {
     const secret = parseSecret(k);
     if (!secret) throw new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
     const id = await lookupId(secret);
-    const file = await loadDbForLookup();
+    let file = await loadDbForLookup().catch((e) => { if (e instanceof UserError) return { error: e }; throw e; });
+    let box = file?.entries?.[id];
+    if (!box) {
+      // il sito potrebbe non essere ancora aggiornato: provo la copia nel repository
+      const fresh = await fetchRepoDb();
+      if (fresh?.entries) { file = fresh; box = fresh.entries[id]; }
+    }
+    if (file?.error) throw file.error;
     if (!file) throw new UserError('Archivio non disponibile', "L'archivio delle targhe non è ancora stato creato.");
-    const box = file.entries?.[id];
     if (!box) {
       throw new UserError('QR non riconosciuto',
-        "Questo QR non corrisponde a nessuna targa in archivio: potrebbe essere stato rigenerato o eliminato.\nSe la targa è appena stata aggiunta, riprova tra un paio di minuti.");
+        "Questo QR non corrisponde a nessuna targa in archivio.\nSe hai usato «Rigenera QR» o hai eliminato la targa, le etichette precedenti non valgono più: usa il QR mostrato adesso in Gestione.");
     }
     const open = async (opKey) => unseal(await entryKey(secret, opKey), box, id);
     const data = file.op ? await withOperatorKey(file.op, open) : await open(null);

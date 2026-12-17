@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.5.0 — 2026-12-17
+- Aggiornamento senza domande con aggiorna.sh.
+
 ## 2.4.0 — 2026-12-17
 - Codice carta disegnato come una carta di credito, nell'elenco e dopo la scansione.
 

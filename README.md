@@ -65,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/install.sh -
 sudo bash install.sh
 ```
 
-Alla fine mostra l'indirizzo della Gestione e la **chiave di gestione**: salvala in un posto sicuro. Per **aggiornare** l'app in futuro rilancia lo script dalla cartella di installazione (`sudo bash install.sh`): configurazione e dati non vengono toccati. Le opzioni per usarlo senza domande sono elencate con `bash install.sh --help`.
+Alla fine mostra l'indirizzo della Gestione e la **chiave di gestione**: salvala in un posto sicuro. Per **aggiornare** l'app in futuro c'è `aggiorna.sh`, nella cartella dell'app: non fa domande e non tocca configurazione e dati (vedi [Aggiornare l'app](#aggiornare-lapp)). Le opzioni per usarlo senza domande sono elencate con `bash install.sh --help`.
 
 Se preferisci fare a mano, segui i punti seguenti.
 
@@ -207,7 +207,15 @@ Includi la cartella `dati` nei backup del NAS (es. Hyper Backup). Per ripristina
 
 ## Aggiornare l'app
 
-Sostituisci i file del progetto con quelli nuovi, lasciando `.env` e `dati`, poi:
+Sul NAS, via SSH, da qualsiasi cartella (al posto del percorso metti quello della tua installazione):
+
+```bash
+sudo bash /volume1/docker/qr-targhe/aggiorna.sh
+```
+
+Scarica la versione nuova, ricostruisce e riavvia l'app senza fare domande; `.env` e `dati` non vengono toccati. Anche `install.sh` riconosce da solo un'installazione esistente e la aggiorna senza domande, e si rifiuta di crearne una seconda in un'altra cartella.
+
+Se hai installato a mano (senza script), sostituisci i file del progetto lasciando `.env` e `dati`, poi:
 
 ```bash
 docker compose up -d --build
@@ -224,7 +232,7 @@ I componenti di terze parti mantengono le loro licenze, compatibili con la GPL v
 ## Struttura del progetto
 
 ```
-install.sh                 installazione e aggiornamento automatici
+install.sh, aggiorna.sh    installazione e aggiornamento automatici
 server/server.mjs          server: file dell'app, archivio, lettura dei PIN, storico
 Dockerfile                 immagine Docker (Node.js 22 Alpine)
 docker-compose.yml         app + tunnel Cloudflare (docker-compose.prova.yml: tunnel temporaneo)

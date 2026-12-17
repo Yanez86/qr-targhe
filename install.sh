@@ -13,6 +13,7 @@
 #   --url INDIRIZZO        indirizzo pubblico dell'app, es. https://qr.tuodominio.it/
 #   --tunnel-token TOKEN   token del tunnel Cloudflare (va bene anche tutto il comando con --token)
 #   --port NUMERO          porta interna dell'app (predefinita 8765): in Cloudflare il servizio è http://app:NUMERO
+#   --aggiorna             solo aggiornamento, senza domande (lo usa aggiorna.sh)
 #   --prova                prova senza dominio: indirizzo temporaneo *.trycloudflare.com (cambia a ogni riavvio)
 #
 # Per passare dalla prova al tuo dominio rilancia lo script con --url e --tunnel-token:
@@ -52,7 +53,7 @@ fi
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 # ---------- opzioni ----------
-DIR=''; URL=''; TUNNEL=''; FROM=''; PROVA=''; PORT_OPT=''
+DIR=''; URL=''; TUNNEL=''; FROM=''; PROVA=''; PORT_OPT=''; AGGIORNA=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:-}"; shift 2 ;;
@@ -60,6 +61,7 @@ while [ $# -gt 0 ]; do
     --tunnel-token) TUNNEL="${2:-}"; shift 2 ;;
     --prova) PROVA=si; shift ;;
     --port) PORT_OPT="${2:-}"; shift 2 ;;
+    --aggiorna) AGGIORNA=si; shift ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
     --from) FROM="${2:-}"; shift 2 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -81,16 +83,45 @@ ok "Docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo '
 
 # ---------- 2. cartella ----------
 step "Cartella di installazione"
+# cartella di un'installazione attiva, ricavata dai container creati da docker compose
+active_dir() {
+  docker ps -a --filter label=com.docker.compose.project=qr-targhe --filter label=com.docker.compose.service=app \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1
+}
+# installazione esistente: container attivo, cartella dello script, cartella corrente, percorsi abituali
+existing_dir() {
+  local d here
+  d="$(active_dir)"
+  if [ -n "$d" ] && [ -f "$d/.env" ]; then printf '%s' "$d"; return 0; fi
+  here="$(cd "$(dirname "$0")" && pwd)"
+  for d in "$here" "$PWD" /volume*/docker/qr-targhe /opt/qr-targhe /share/*/qr-targhe /mnt/user/appdata/qr-targhe; do
+    if [ -f "$d/.env" ] && [ -f "$d/docker-compose.yml" ]; then printf '%s' "$d"; return 0; fi
+  done
+  return 0
+}
 if [ -z "$DIR" ]; then
-  def=/opt/qr-targhe
-  [ -d /volume1 ] && def=/volume1/docker/qr-targhe
-  if [ "$TTY" = 1 ]; then DIR="$(ask 'Dove installo l'"'"'app' "$def")"; else DIR="$def"; fi
+  DIR="$(existing_dir)"
+  if [ -n "$DIR" ]; then ok "installazione trovata"
+  elif [ "$AGGIORNA" = si ]; then die "Non trovo un'installazione da aggiornare: indica la cartella con --dir."
+  else
+    def=/opt/qr-targhe
+    [ -d /volume1 ] && def=/volume1/docker/qr-targhe
+    if [ "$TTY" = 1 ]; then DIR="$(ask 'Dove installo l'"'"'app' "$def")"; else DIR="$def"; fi
+  fi
 fi
 case "$DIR" in /*) ;; *) die "La cartella deve essere un percorso completo (es. /volume1/docker/qr-targhe)." ;; esac
 case "$DIR" in /|/bin|/boot|/dev|/etc|/home|/lib|/opt|/proc|/root|/sbin|/sys|/tmp|/usr|/var|/volume1|/volume1/docker) die "Scegli una cartella dedicata, ad esempio $DIR/qr-targhe." ;; esac
 mkdir -p "$DIR"
 MODE=installazione
 [ -f "$DIR/.env" ] && MODE=aggiornamento
+[ "$AGGIORNA" = si ] && [ "$MODE" = installazione ] && die "In $DIR non c'è un'installazione da aggiornare (manca il file .env)."
+if [ "$MODE" = installazione ]; then
+  # una seconda installazione prenderebbe il posto di quella attiva (stessi container): meglio fermarsi
+  other="$(active_dir)"
+  if [ -n "$other" ] && [ "$other" != "$DIR" ]; then
+    die "Esiste già un'installazione in $other. Per aggiornarla: sudo bash $other/aggiorna.sh"
+  fi
+fi
 ok "$DIR ($MODE)"
 
 # ---------- 3. file dell'app ----------
@@ -332,5 +363,5 @@ if [ "$IN_PROVA" = 1 ]; then
   printf '  Indirizzo attuale:  sudo %s logs tunnel | grep trycloudflare   (dalla cartella %s)\n' "${COMPOSE[*]}" "$DIR"
   printf '  Per passare al tuo dominio: sudo bash %s/install.sh --url qr.tuodominio.it --tunnel-token "comando di Cloudflare"\n\n' "$DIR"
 fi
-printf 'Per aggiornare in futuro: sudo bash %s/install.sh\n' "$DIR"
+printf 'Per aggiornare in futuro: sudo bash %s/aggiorna.sh   (nessuna domanda)\n' "$DIR"
 printf 'Messaggi dell'"'"'app:     sudo %s logs app   (dalla cartella %s)\n' "${COMPOSE[*]}" "$DIR"

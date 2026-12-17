@@ -7,7 +7,7 @@ name: qr-targhe
 services:
   app:
     build: .
-    image: qr-targhe:2.4.0
+    image: qr-targhe:2.5.0
     restart: unless-stopped
     # utente e gruppo proprietari della cartella ./dati sul NAS
     user: "${PUID:-1000}:${PGID:-1000}"

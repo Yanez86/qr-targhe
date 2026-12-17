@@ -12,6 +12,8 @@
  */
 
 const APP = 'qr-targhe';
+/** Versione dell'app: è il ?v= con cui index.html carica questo file (vedi CHANGELOG.md). */
+const APP_VERSION = new URL(import.meta.url).searchParams.get('v') || 'sviluppo';
 const DB_PATH = 'data/db.json';
 const KDF_ITER = 600000;
 const LS_GH = 'qrt.github';
@@ -1224,6 +1226,7 @@ function openSettings() {
   const cfg = gh.cfg;
   $('[data-repo]', dlg).textContent = `${cfg.owner}/${cfg.repo} · branch ${cfg.branch}`;
   $('[data-codes-status]', dlg).textContent = codesStatus();
+  $('[data-changelog]', dlg).href = `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/blob/${cfg.branch.split('/').map(encodeURIComponent).join('/')}/CHANGELOG.md`;
   const act = (name) => $(`[data-act="${name}"]`, dlg);
 
   const run = (fn) => () => { dlg.close(); fn(); };
@@ -1371,6 +1374,7 @@ function openCodes() {
 /* ============================== avvio ============================== */
 
 function wire() {
+  for (const el of $$('[data-version]')) el.textContent = `Versione ${APP_VERSION}`;
   window.addEventListener('hashchange', route);
   document.addEventListener('click', (e) => {
     const closer = e.target.closest('[data-close]');

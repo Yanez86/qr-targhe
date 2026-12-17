@@ -180,6 +180,7 @@ textarea { resize: vertical; }
 .hero-icon { border-radius: 20px; box-shadow: var(--shadow); margin-bottom: 18px; }
 .hero h1 { margin-bottom: .4em; }
 .hero .stack { margin-top: 24px; }
+.app-version { margin: 40px 0 0; text-align: center; font-size: .8rem; color: var(--muted); }
 
 /* ---------- risultato ---------- */
 .result { text-align: center; padding-top: 8px; }

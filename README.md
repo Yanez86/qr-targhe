@@ -8,6 +8,8 @@ App web installabile sul telefono (PWA) che funziona **solo con GitHub**, senza 
 
 Il sito è servito da **GitHub Pages** e l'archivio è il file `data/db.json` del repository, **sempre cifrato**.
 
+Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## Messa in funzione (una volta sola)

@@ -3,10 +3,10 @@
  * sempre il server (così gli aggiornamenti arrivano subito), e dalla cache solo
  * se la rete manca.
  *
- * A ogni rilascio: aumenta ASSET_V qui e nei riferimenti ad app.js e style.css
- * di index.html, così una pagina nuova non può mai usare il codice vecchio. */
+ * A ogni rilascio (vedi CLAUDE.md): ASSET_V = nuova versione, uguale ai ?v= di
+ * app.js e style.css in index.html, così una pagina nuova non usa mai il codice vecchio. */
 
-const ASSET_V = '6';
+const ASSET_V = '1.6.0'; // = versione dell'app, come in index.html
 const CACHE = `qr-targhe-v${ASSET_V}`;
 const SHELL = [
   './',

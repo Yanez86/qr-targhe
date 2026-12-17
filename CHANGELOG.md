@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.5.4 — 2026-12-17
+- Corretto: sullo schermo del computer le colonne dello storico accessi si sovrapponevano.
+
 ## 2.5.3 — 2026-12-17
 - Il limite ai tentativi con codici sbagliati non si può più aggirare.
 - Lo storico degli accessi non può più riempire il disco del NAS.

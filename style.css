@@ -366,7 +366,9 @@ p.empty { text-align: center; padding: 32px 0; }
 .log-head { display: none; }
 @media (min-width: 860px) {
   .log-head, .log-row { display: grid; grid-template-columns: 172px 120px 130px minmax(0, 1fr) minmax(0, 1.4fr); grid-template-areas: none; gap: 12px; align-items: center; }
-  .log-row > * { grid-area: auto; }
+  /* le aree del telefono (.l-when, .l-res…) vanno annullate qui, con la stessa forza delle regole sopra:
+     le celle si dispongono nell'ordine delle colonne, come nell'intestazione */
+  .log-row .l-when, .log-row .l-plate, .log-row .l-res, .log-row .l-code, .log-row .l-phone { grid-area: auto; }
   .log-row .nil { display: inline; }
   .log-head { padding: 0 12px 6px 16px; font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
   .log-head[hidden] { display: none; }

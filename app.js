@@ -766,7 +766,8 @@ async function qrPngBlob(item) {
   g.fillRect(0, 0, canvas.width, canvas.height);
   g.fillStyle = '#000';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + margin) * cell, (r + margin) * cell, cell, cell);
-  g.font = `800 ${Math.round(textH * 0.56)}px "Arial Narrow", "Roboto Condensed", Arial, sans-serif`;
+  await document.fonts?.load('800 40px Inter').catch(() => {});
+  g.font = `800 ${Math.round(textH * 0.5)}px Inter, Arial, sans-serif`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(item.plate, qrPx / 2, qrPx + textH * 0.36, qrPx - 2 * margin * cell);

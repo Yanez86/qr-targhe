@@ -125,6 +125,7 @@ style.css             grafica (anche per la stampa delle etichette)
 sw.js                 service worker (installazione e uso offline)
 manifest.webmanifest  dati per l'installazione come app
 icons/                icone
+fonts/                carattere Inter (licenza SIL OFL 1.1, vedi fonts/Inter.LICENSE)
 lib/                  librerie QR incluse nel repository (vedi lib/README.md)
 data/db.json          archivio cifrato, creato e aggiornato dall'app
 ```

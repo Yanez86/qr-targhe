@@ -16,8 +16,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
   <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2.5.0">
-  <script type="module" src="app.js?v=2.5.0"></script>
+  <link rel="stylesheet" href="style.css?v=2.5.1">
+  <script type="module" src="app.js?v=2.5.1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -108,7 +108,7 @@
         <p class="muted pre" id="admin-msg-text"></p>
         <div class="stack narrow">
           <button class="btn primary" type="button" id="btn-admin-retry">Riprova</button>
-          <button class="btn" type="button" id="btn-admin-reconnect">Modifica collegamento GitHub</button>
+          <button class="btn" type="button" id="btn-admin-reconnect">Cambia chiave di gestione</button>
         </div>
       </div>
 
@@ -352,7 +352,10 @@
           <button class="btn primary" type="submit">Abilita</button>
         </div>
       </form>
-      <div class="row end"><button class="btn" type="button" data-close>Chiudi</button></div>
+      <div class="row between">
+        <button class="btn small ghost danger" type="button" data-act="disable" hidden>Disattiva i codici</button>
+        <button class="btn" type="button" data-close>Chiudi</button>
+      </div>
     </div>
   </dialog>
 

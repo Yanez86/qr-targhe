@@ -6,7 +6,7 @@
  * A ogni rilascio (vedi CLAUDE.md): ASSET_V = nuova versione, uguale ai ?v= di
  * app.js e style.css in index.html, così una pagina nuova non usa mai il codice vecchio. */
 
-const ASSET_V = '2.5.0'; // = versione dell'app, come in index.html
+const ASSET_V = '2.5.1'; // = versione dell'app, come in index.html
 const CACHE = `qr-targhe-v${ASSET_V}`;
 const SHELL = [
   './',

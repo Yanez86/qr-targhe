@@ -179,7 +179,9 @@ async function addCodeTo(access, code, note = '') {
 }
 
 async function buildFile({ index, admin: adminKey }) {
-  const access = index.access?.codes?.length ? index.access : null;
+  // codici attivi: anche con la lista vuota (tutti revocati) le voci restano chiuse e nessuno legge i PIN;
+  // solo «Disattiva i codici» (access = null) rende i PIN visibili senza codice
+  const access = index.access || null;
   const master = access ? b64ToBytes(access.master) : null;
   const list = [];
   for (const it of index.items) {
@@ -435,7 +437,7 @@ const VIEWS = ['home', 'result', 'scan', 'admin'];
 function showView(name) {
   for (const v of VIEWS) $(`#view-${v}`).hidden = v !== name;
   for (const a of $$('.nav a')) a.classList.toggle('active', a.dataset.nav === name);
-  // «Gestione» compare nel menu solo sui dispositivi collegati a GitHub;
+  // «Gestione» compare nel menu solo sui dispositivi collegati con la chiave di gestione;
   // altrove si apre dall'indirizzo …/#admin
   $('[data-nav="admin"]').hidden = !api.cfg?.token;
   window.scrollTo(0, 0);
@@ -883,6 +885,15 @@ async function showAdmin() {
         cancel: false,
       });
     }
+    if (admin.index.access && !admin.index.access.codes.length && !remote.file.op) {
+      await mutate("Aggiornamento dell'archivio…", () => {});
+      confirmBox({
+        title: 'Letture bloccate',
+        message: 'Tutti i codici di accesso erano stati revocati, ma le versioni precedenti lasciavano comunque leggere i PIN senza codice. Ora le letture sono bloccate finché non aggiungi un codice.\nSe invece vuoi che il PIN sia visibile a chiunque scansioni, usa «Disattiva i codici» in Impostazioni → Codici di accesso.',
+        ok: 'Ho capito',
+        cancel: false,
+      });
+    }
     adminPanel('main');
     renderList();
   } catch (e) {
@@ -990,7 +1001,7 @@ async function actAdd() {
   const v = await editEntry(null);
   if (!v) return;
   try {
-    const item = await mutate('Salvataggio su GitHub…', ({ index }) => {
+    const item = await mutate('Salvataggio…', ({ index }) => {
       if (index.items.some((x) => x.plate === v.plate)) throw new Error(`La targa ${v.plate} è già in archivio.`);
       const now = new Date().toISOString();
       const it = { id: newId(), s: newSecret(), plate: v.plate, card: v.card, pin: v.pin, note: v.note, created: now, updated: now };
@@ -1009,7 +1020,7 @@ async function actEdit(id) {
   const v = await editEntry(item);
   if (!v) return;
   try {
-    await mutate('Salvataggio su GitHub…', ({ index }) => {
+    await mutate('Salvataggio…', ({ index }) => {
       const it = index.items.find((x) => x.id === id);
       if (!it) throw new Error('Questa targa è stata eliminata da un altro dispositivo.');
       if (index.items.some((x) => x.plate === v.plate && x.id !== id)) throw new Error(`La targa ${v.plate} è già in archivio.`);
@@ -1250,8 +1261,10 @@ function openSettings() {
 }
 
 function codesStatus() {
-  const n = admin.index?.access?.codes?.length || 0;
-  if (!n) return 'Nessun codice abilitato: chi scansiona un QR vede subito il PIN.';
+  const acc = admin.index?.access;
+  if (!acc) return 'Codici disattivati: chi scansiona un QR vede subito il PIN.';
+  const n = acc.codes?.length || 0;
+  if (!n) return 'Nessun codice abilitato: nessuno può leggere i PIN finché non ne aggiungi uno.';
   return `${n === 1 ? '1 codice abilitato' : `${n} codici abilitati`}: chi scansiona deve inserirne uno a ogni lettura.`;
 }
 
@@ -1259,6 +1272,7 @@ function renderCodes() {
   const dlg = $('#dlg-codes');
   const codes = [...(admin.index?.access?.codes || [])].sort((a, b) => a.code.localeCompare(b.code));
   $('[data-status]', dlg).textContent = codesStatus();
+  $('[data-act="disable"]', dlg).hidden = !admin.index?.access;
   $('[data-list]', dlg).innerHTML = codes.map((c) => `<li data-id="${esc(c.id)}">
       <code class="code">${esc(c.code)}</code>
       <span class="code-note">${esc(c.note || '')}</span>
@@ -1314,7 +1328,7 @@ function openCodes() {
     const dup = list.find((c, i) => list.indexOf(c) !== i);
     if (dup) return setFormError(form, `Il codice ${dup} compare più volte.`);
     try {
-      const added = await codesBusy(dlg, 'Salvataggio su GitHub…', () => mutate('Salvataggio…', async ({ index }) => {
+      const added = await codesBusy(dlg, 'Salvataggio…', () => mutate('Salvataggio…', async ({ index }) => {
         index.access ??= newAccess();
         let n = 0;
         for (const r of rows) {
@@ -1331,6 +1345,21 @@ function openCodes() {
     }
   };
 
+  $('[data-act="disable"]', dlg).onclick = async () => {
+    const ok = await confirmBox({
+      title: 'Disattivare i codici di accesso?',
+      message: 'Chiunque scansioni un QR vedrà subito codice carta e PIN, senza inserire nessun codice. Le letture continuano a essere registrate.',
+      ok: 'Disattiva', danger: true,
+    });
+    if (!ok) return;
+    try {
+      await codesBusy(dlg, 'Salvataggio…', () => mutate('Salvataggio…', ({ index }) => { index.access = null; }));
+      toast('Codici di accesso disattivati');
+    } catch (err) {
+      if (!(err instanceof Cancelled)) toast(err.message || String(err), 'error');
+    }
+  };
+
   $('[data-list]', dlg).onclick = async (e) => {
     const btn = e.target.closest('[data-act]');
     const row = e.target.closest('[data-id]');
@@ -1343,12 +1372,14 @@ function openCodes() {
     }
     const ok = await confirmBox({
       title: `Revocare il codice ${c.code}?`,
-      message: 'Chi lo usa non potrà più vedere i PIN. Gli altri codici continuano a funzionare e i QR stampati restano validi.',
+      message: admin.index.access.codes.length === 1
+        ? "È l'ultimo codice abilitato: dopo la revoca nessuno potrà leggere i PIN finché non ne aggiungi uno nuovo. I QR stampati restano validi."
+        : 'Chi lo usa non potrà più vedere i PIN. Gli altri codici continuano a funzionare e i QR stampati restano validi.',
       ok: 'Revoca', danger: true,
     });
     if (!ok) return;
     try {
-      await codesBusy(dlg, 'Salvataggio su GitHub…', () => mutate('Salvataggio…', ({ index }) => {
+      await codesBusy(dlg, 'Salvataggio…', () => mutate('Salvataggio…', ({ index }) => {
         if (!index.access) return;
         index.access.codes = index.access.codes.filter((x) => x.code !== c.code);
         index.access.master = bytesToB64(rand(32)); // nuova chiave principale
@@ -1494,7 +1525,7 @@ function wire() {
     }
   });
 
-  // archivio esistente, ad esempio data/db.json della versione su GitHub
+  // archivio esistente, ad esempio db.json di un'altra installazione o della vecchia versione su GitHub
   $('#import-db').addEventListener('change', async (e) => {
     const input = e.currentTarget;
     const file = input.files?.[0];

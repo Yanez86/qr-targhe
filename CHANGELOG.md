@@ -2,6 +2,10 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.5.1 — 2026-12-17
+- Corretto: revocando l'ultimo codice il PIN tornava visibile a tutti; ora le letture si bloccano.
+- Nuovo pulsante «Disattiva i codici» per rendere il PIN visibile senza codice.
+
 ## 2.5.0 — 2026-12-17
 - Aggiornamento senza domande con aggiorna.sh.
 

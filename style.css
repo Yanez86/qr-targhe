@@ -296,6 +296,46 @@ p.empty { text-align: center; padding: 32px 0; }
   .brand span { display: none; }
 }
 
+/* ---------- separatore «oppure» ---------- */
+.or-sep { display: flex; align-items: center; gap: 12px; margin: 22px 0 14px; color: var(--muted); font-size: .85rem; text-transform: uppercase; letter-spacing: .08em; }
+.or-sep::before, .or-sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+/* ---------- storico accessi ---------- */
+#log-filter { width: auto; min-width: 0; flex: 0 1 auto; }
+.log-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.log-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center;
+  grid-template-areas: "when res" "plate code" "phone phone";
+  background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--border);
+  border-radius: var(--radius-sm); padding: 10px 12px; font-size: .92rem;
+}
+.log-row.ok { border-left-color: var(--green); }
+.log-row.ko { border-left-color: var(--danger); }
+.log-row.warn { border-left-color: #e0a23a; }
+.log-row .l-when { grid-area: when; font-weight: 700; color: var(--heading); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log-row .l-res { grid-area: res; justify-self: end; }
+.log-row .l-plate { grid-area: plate; }
+.log-row .l-code { grid-area: code; min-width: 0; overflow-wrap: anywhere; }
+.log-row .l-phone { grid-area: phone; min-width: 0; overflow-wrap: anywhere; }
+.log-row .nil { display: none; }
+.log-row .l-phone small { display: block; font-size: .8rem; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
+.pill.ok { background: var(--accent-soft); color: var(--accent-ink); }
+.pill.ko { background: var(--danger-soft); color: var(--danger); }
+.pill.warn { background: #fbf1df; color: #8a5a00; }
+.log-head { display: none; }
+@media (min-width: 860px) {
+  .log-head, .log-row { display: grid; grid-template-columns: 172px 120px 130px minmax(0, 1fr) minmax(0, 1.4fr); grid-template-areas: none; gap: 12px; align-items: center; }
+  .log-row > * { grid-area: auto; }
+  .log-row .nil { display: inline; }
+  .log-head { padding: 0 12px 6px 16px; font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .log-head[hidden] { display: none; }
+  .log-row .l-res { justify-self: start; }
+}
+@media (prefers-color-scheme: dark) {
+  .pill.warn { background: #3a2f1a; color: #f0c674; }
+}
+
 /* ---------- dialoghi ---------- */
 dialog.dlg {
   border: 0; padding: 0; border-radius: var(--radius);

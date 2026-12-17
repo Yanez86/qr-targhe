@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#2f6caf"/>
-  <g transform="translate(256 256) scale(1) translate(-256 -256)"><path fill="#fff" fill-rule="evenodd" d="M136 72h112v112h-112z M152 88v80h80v-80z M168 104h48v48h-48z M264 72h112v112h-112z M280 88v80h80v-80z M296 104h48v48h-48z M136 200h112v112h-112z M152 216v80h80v-80z M168 232h48v48h-48z M264 200h16v16h-16z M296 200h16v16h-16z M312 200h16v16h-16z M344 200h16v16h-16z M280 216h16v16h-16z M328 216h16v16h-16z M360 216h16v16h-16z M264 232h16v16h-16z M296 232h16v16h-16z M312 232h16v16h-16z M344 232h16v16h-16z M280 248h16v16h-16z M328 248h16v16h-16z M360 248h16v16h-16z M264 264h16v16h-16z M296 264h16v16h-16z M344 264h16v16h-16z M280 280h16v16h-16z M312 280h16v16h-16z M328 280h16v16h-16z M360 280h16v16h-16z M264 296h16v16h-16z M296 296h16v16h-16z M328 296h16v16h-16z M360 296h16v16h-16z"/>
-  <clipPath id="pl"><rect x="96" y="344" width="320" height="96" rx="16"/></clipPath>
-  <g clip-path="url(#pl)"><rect x="96" y="344" width="320" height="96" fill="#fff"/><rect x="96" y="344" width="44" height="96" fill="#80bc66"/></g>
-  <g fill="#3a4e6f"><circle cx="197" cy="392" r="13"/><circle cx="251" cy="392" r="13"/><circle cx="305" cy="392" r="13"/><circle cx="359" cy="392" r="13"/></g></g>
-</svg>

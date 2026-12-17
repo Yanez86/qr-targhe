@@ -9,9 +9,8 @@ App web installabile sul telefono (PWA) per gestire **targa, codice carta e PIN*
 
 Gira su un **NAS con Docker Compose** ed è raggiungibile da fuori con un **tunnel Cloudflare**, senza aprire porte sul router.
 
-Versione attuale e novità: [nas/CHANGELOG.md](nas/CHANGELOG.md).
+Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
 
-> **Com'è organizzato il repository.** La versione per NAS è nella cartella [`nas/`](nas/). La radice contiene ancora la versione 1.x pubblicata su GitHub Pages, che resta attiva finché non passi al NAS: a quel punto verrà sostituita da una pagina che rimanda al nuovo indirizzo, così le etichette già stampate continuano a funzionare.
 
 ---
 
@@ -56,10 +55,10 @@ sudo bash install.sh --url qr.tuodominio.it --tunnel-token "comando copiato da C
 ```
 
 ### 2. Installazione automatica (consigliata)
-Collegati al NAS via SSH e lancia lo script, che chiede indirizzo pubblico e token del tunnel e fa tutto il resto: genera la chiave di gestione, prepara la cartella dei dati, può importare l'archivio dalla versione GitHub, costruisce e avvia i container e verifica che funzionino.
+Collegati al NAS via SSH e lancia lo script, che chiede indirizzo pubblico e token del tunnel e fa tutto il resto: genera la chiave di gestione, prepara la cartella dei dati, costruisce e avvia i container e verifica che funzionino.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/nas/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/install.sh -o install.sh
 ```
 
 ```bash
@@ -71,7 +70,7 @@ Alla fine mostra l'indirizzo della Gestione e la **chiave di gestione**: salvala
 Se preferisci fare a mano, segui i punti seguenti.
 
 ### 2a. Copia i file sul NAS
-Scarica il progetto ([ZIP](https://github.com/Yanez86/qr-targhe/archive/refs/heads/main.zip)) e copia **il contenuto della cartella `nas`** in una cartella del NAS, ad esempio `/volume1/docker/qr-targhe`. I comandi seguenti vanno dati da quella cartella.
+Scarica il progetto ([ZIP](https://github.com/Yanez86/qr-targhe/archive/refs/heads/main.zip)) e copia il contenuto della cartella `qr-targhe-main` in una cartella del NAS, ad esempio `/volume1/docker/qr-targhe`. I comandi seguenti vanno dati da quella cartella.
 
 ### 2b. Configura
 Nella cartella del progetto:
@@ -134,14 +133,9 @@ La voce **Gestione** compare nel menu solo sui dispositivi collegati con la chia
 
 ---
 
-## Passare dalla versione su GitHub
+## Archivio della vecchia versione su GitHub
 
-L'archivio della versione 1.x funziona così com'è: stesse password, stessi codici di accesso, **stessi QR**.
-
-1. Scarica il file attuale: <https://raw.githubusercontent.com/Yanez86/qr-targhe/main/data/db.json> (salva la pagina come `db.json`).
-2. Nella Gestione del NAS scegli **Carica un archivio esistente**, seleziona il file e inserisci la password amministratore di sempre.
-3. **Etichette già stampate**: contengono l'indirizzo `yanez86.github.io/qr-targhe/`. Quando il NAS è pronto, sul sito GitHub va messa una pagina che rimanda al nuovo indirizzo mantenendo il codice del QR: così le etichette continuano a funzionare. In alternativa ristampale dalla Gestione del NAS.
-4. Fino ad allora la versione su GitHub resta attiva: evita di modificare l'archivio in entrambi i posti.
+Fino alla 1.6 l'app funzionava su GitHub Pages. Quella versione non è più in uso; il suo ultimo archivio cifrato si può ancora scaricare dalla cronologia del repository ([db.json](https://raw.githubusercontent.com/Yanez86/qr-targhe/85fe3e3d360e88c4c509f2a8b6e49d9fba9ff656/data/db.json)) e caricare dalla Gestione con **Carica un archivio esistente**: password, codici di accesso e QR restano validi.
 
 ---
 
@@ -193,7 +187,7 @@ Indirizzo usato nei QR, cambio della chiave di gestione e della password amminis
 
 - **Archivio** (`dati/db.json`): cifrato con AES-256-GCM. Ogni voce si apre con il segreto del suo QR, più la chiave dei codici di accesso se attivi; l'elenco completo si apre con la password amministratore (PBKDF2-SHA256, 600.000 iterazioni).
 - **Il server** decifra una sola voce, in memoria, al momento della lettura; non salva mai PIN o codici in chiaro. Nello storico il codice usato è un'impronta che solo la Gestione ricollega al codice.
-- **Il file non è più pubblico** come su GitHub: password e codici si possono provare solo dal sito, e i tentativi sono limitati. Anche la chiave di gestione si blocca dopo 10 errori in 15 minuti.
+- **Il file non è pubblico**: password e codici si possono provare solo dal sito, e i tentativi sono limitati. Anche la chiave di gestione si blocca dopo 10 errori in 15 minuti.
 - **Rete**: nessuna porta aperta sul NAS; il traffico arriva cifrato attraverso Cloudflare. Per proteggere ancora di più la gestione si può aggiungere **Cloudflare Access** (accesso con email) sui percorsi `/api/db` e `/api/log`, lasciando liberi gli altri.
 - **Chiave di gestione** (`.env`) e **password amministratore**: conservale in un posto sicuro. Senza password amministratore l'archivio non si recupera.
 
@@ -225,27 +219,24 @@ QR Targhe è software libero, distribuito con licenza **GNU General Public Licen
 
 Copyright (C) 2026 Yanez86.
 
-I componenti di terze parti mantengono le loro licenze, compatibili con la GPL v3: [qrcode-generator](nas/lib/README.md) (MIT), [jsQR](nas/lib/README.md) (Apache-2.0) e il carattere [Inter](nas/fonts/Inter.LICENSE) (SIL Open Font License 1.1).
+I componenti di terze parti mantengono le loro licenze, compatibili con la GPL v3: [qrcode-generator](lib/README.md) (MIT), [jsQR](lib/README.md) (Apache-2.0) e il carattere [Inter](fonts/Inter.LICENSE) (SIL Open Font License 1.1).
 
 ## Struttura del progetto
 
 ```
-nas/                       versione per NAS (2.x)
-  install.sh               installazione e aggiornamento automatici
-  server/server.mjs        server: file dell'app, archivio, lettura dei PIN, storico
-  Dockerfile               immagine Docker (Node.js 22 Alpine)
-  docker-compose.yml       app + tunnel Cloudflare
-  .env.example             modello della configurazione
-  index.html, app.js       app web (lettura, scanner, gestione, storico)
-  style.css, sw.js         grafica (anche per la stampa delle etichette), service worker
-  manifest.webmanifest     dati per l'installazione come app
-  icons/, lib/, fonts/     icone, librerie QR (vedi lib/README.md), carattere Inter (licenza OFL)
-  CHANGELOG.md             novità
-index.html, app.js, …      versione 1.x su GitHub Pages, attiva fino al passaggio al NAS
-data/db.json               archivio della versione 1.x
+install.sh                 installazione e aggiornamento automatici
+server/server.mjs          server: file dell'app, archivio, lettura dei PIN, storico
+Dockerfile                 immagine Docker (Node.js 22 Alpine)
+docker-compose.yml         app + tunnel Cloudflare (docker-compose.prova.yml: tunnel temporaneo)
+.env.example               modello della configurazione
+index.html, app.js         app web (lettura, scanner, gestione, storico)
+style.css, sw.js           grafica (anche per la stampa delle etichette), service worker
+manifest.webmanifest       dati per l'installazione come app
+icons/, lib/, fonts/       icone, librerie QR (vedi lib/README.md), carattere Inter (licenza OFL)
+CHANGELOG.md, LICENSE      novità, licenza
 ```
 
-Prova senza Docker, sul proprio computer (serve Node.js 22), dalla cartella `nas`:
+Prova senza Docker, sul proprio computer (serve Node.js 22):
 
 ```bash
 ADMIN_TOKEN=una-chiave-di-prova-lunga-almeno-20 DATA_DIR=./dati node server/server.mjs

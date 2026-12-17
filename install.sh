@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Yanez86 — licenza GNU GPL v3 o successive (SPDX-License-Identifier: GPL-3.0-or-later), vedi LICENSE.
 #
 # Sul NAS, via SSH:
-#   curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/nas/install.sh -o install.sh
+#   curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/install.sh -o install.sh
 #   sudo bash install.sh
 #
 # Rilanciato più tardi aggiorna l'app: il file .env e la cartella dati non vengono toccati.
@@ -17,15 +17,12 @@
 #
 # Per passare dalla prova al tuo dominio rilancia lo script con --url e --tunnel-token:
 # chiave di gestione e dati restano gli stessi.
-#   --import-github        importa l'archivio attuale dalla versione su GitHub
-#   --no-import            non importarlo
 #   --branch NOME          branch da scaricare (predefinito: main)
 #   --from CARTELLA        usa i file di una cartella locale invece di scaricarli
 set -euo pipefail
 
 REPO="Yanez86/qr-targhe"
 BRANCH="main"
-GITHUB_DB="https://raw.githubusercontent.com/${REPO}/main/data/db.json"
 ALT_NODE_IMAGE="public.ecr.aws/docker/library/node:22-alpine"
 
 # ---------- messaggi ----------
@@ -55,16 +52,14 @@ fi
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 # ---------- opzioni ----------
-DIR=''; URL=''; TUNNEL=''; IMPORT=''; FROM=''; PROVA=''; PORT_OPT=''
+DIR=''; URL=''; TUNNEL=''; FROM=''; PROVA=''; PORT_OPT=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:-}"; shift 2 ;;
     --url) URL="${2:-}"; shift 2 ;;
     --tunnel-token) TUNNEL="${2:-}"; shift 2 ;;
-    --import-github) IMPORT=si; shift ;;
     --prova) PROVA=si; shift ;;
     --port) PORT_OPT="${2:-}"; shift 2 ;;
-    --no-import) IMPORT=no; shift ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
     --from) FROM="${2:-}"; shift 2 ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -118,7 +113,7 @@ else
   tar -xzf "$TMP/app.tar.gz" -C "$TMP/src"
   SRC="$(find "$TMP/src" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 fi
-# nel repository la versione per NAS è nella cartella nas/
+# fino alla 2.2.x la versione per NAS era nella cartella nas/ del repository
 if [ -f "$SRC/nas/docker-compose.yml" ]; then SRC="$SRC/nas"; fi
 [ -f "$SRC/docker-compose.yml" ] && [ -f "$SRC/server/server.mjs" ] || die "I file scaricati non sono quelli attesi (manca docker-compose.yml o server/server.mjs)."
 for item in "$SRC"/* "$SRC"/.[!.]*; do
@@ -240,26 +235,7 @@ mkdir -p "$DIR/dati"
 chown "$PUID:$PGID" "$DIR/dati"
 ok "$DIR/dati (utente $PUID:$PGID)"
 
-if [ ! -f "$DIR/dati/db.json" ]; then
-  if [ -z "$IMPORT" ]; then
-    if [ "$TTY" = 1 ]; then
-      a="$(ask 'Importo l'"'"'archivio attuale dalla versione su GitHub? (s/n)' 's')"
-      case "$a" in [sSyY]*) IMPORT=si ;; *) IMPORT=no ;; esac
-    else IMPORT=no
-    fi
-  fi
-  if [ "$IMPORT" = si ]; then
-    if fetch "$GITHUB_DB" "$TMP/db.json" && grep -q '"format": *"qr-targhe"' "$TMP/db.json"; then
-      cp "$TMP/db.json" "$DIR/dati/db.json"
-      chown "$PUID:$PGID" "$DIR/dati/db.json"
-      ok "archivio importato da GitHub: si apre con la password amministratore di sempre"
-    else
-      warn "Importazione non riuscita: potrai caricare il file db.json dalla Gestione."
-    fi
-  fi
-else
-  ok "archivio già presente: non viene toccato"
-fi
+if [ -f "$DIR/dati/db.json" ]; then ok "archivio già presente: non viene toccato"; fi
 
 # ---------- 6. costruzione e avvio ----------
 cd "$DIR"
@@ -348,7 +324,7 @@ printf '\n'
 if [ "$MODE" = installazione ]; then
   printf 'Prossimo passo: apri la Gestione, inserisci la chiave e '
   if [ -f "$DIR/dati/db.json" ]; then printf 'poi la password amministratore dell'"'"'archivio.\n'
-  else printf 'crea l'"'"'archivio (o caricane uno esistente).\n'
+  else printf 'crea l'"'"'archivio (o carica un file db.json esistente).\n'
   fi
 fi
 if [ "$IN_PROVA" = 1 ]; then

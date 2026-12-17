@@ -6,7 +6,7 @@
   <title>QR Targhe</title>
   <meta name="description" content="Leggi il PIN associato a una targa scansionando il suo QR code.">
   <meta name="robots" content="noindex, nofollow">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'self'">
   <meta name="theme-color" content="#3a4e6f">
   <meta name="color-scheme" content="light dark">
   <link rel="manifest" href="manifest.webmanifest">
@@ -16,8 +16,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
   <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=1.6.0">
-  <script type="module" src="app.js?v=1.6.0"></script>
+  <link rel="stylesheet" href="style.css?v=2.3.0">
+  <script type="module" src="app.js?v=2.3.0"></script>
 </head>
 <body>
   <header class="topbar">
@@ -112,18 +112,12 @@
       </div>
 
       <div data-panel="setup" class="card" hidden>
-        <h2>Collega il repository GitHub</h2>
-        <p class="muted">Per aggiungere o modificare le targhe l'app salva l'archivio (cifrato) nel repository usando un token personale. Il token resta solo su questo dispositivo.</p>
+        <h2>Accedi alla gestione</h2>
+        <p class="muted">Inserisci la <b>chiave di gestione</b>: è il valore <code>ADMIN_TOKEN</code> del file <code>.env</code> sul NAS. Resta salvata solo su questo dispositivo.</p>
         <form id="form-setup" class="form" autocomplete="off">
-          <label>Token GitHub
-            <input name="token" type="password" required placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+          <label>Chiave di gestione
+            <input name="token" type="password" required autocomplete="off" spellcheck="false">
           </label>
-          <p class="hint"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Crea un token «Fine-grained»</a> con accesso <b>solo a questo repository</b> e permesso <b>Contents: Read and write</b>.</p>
-          <div class="grid2">
-            <label>Proprietario <input name="owner" required autocapitalize="off" spellcheck="false"></label>
-            <label>Repository <input name="repo" required autocapitalize="off" spellcheck="false"></label>
-          </div>
-          <label>Branch <input name="branch" placeholder="quello predefinito del repository" autocapitalize="off" spellcheck="false"></label>
           <p class="error" data-error hidden></p>
           <div class="row end">
             <button class="btn" type="button" id="btn-setup-cancel" hidden>Annulla</button>
@@ -142,6 +136,9 @@
           <p class="error" data-error hidden></p>
           <button class="btn primary" type="submit">Crea archivio</button>
         </form>
+        <div class="or-sep"><span>oppure</span></div>
+        <p class="muted">Hai già un archivio, ad esempio quello della versione su GitHub (<code>data/db.json</code>)? Caricalo: password, codici di accesso e QR già stampati restano validi.</p>
+        <label class="btn">Carica un archivio esistente<input class="sr-only" type="file" accept=".json,application/json" id="import-db"></label>
       </div>
 
       <div data-panel="main" hidden>
@@ -160,6 +157,7 @@
           <span class="spacer"></span>
           <button class="btn small" type="button" id="btn-print">Stampa QR</button>
           <button class="btn small" type="button" id="btn-import">Importa</button>
+          <button class="btn small" type="button" id="btn-log">Accessi</button>
         </div>
         <div class="plates-head" id="plates-head" aria-hidden="true">
           <span></span>
@@ -168,6 +166,31 @@
         </div>
         <ul class="plates" id="plates"></ul>
         <p class="empty muted" id="empty" hidden></p>
+      </div>
+
+      <div data-panel="log" hidden>
+        <div class="admin-head">
+          <h2>Storico accessi <span class="badge" id="log-count">0</span></h2>
+          <div class="head-actions">
+            <button class="btn" type="button" id="btn-log-back">← Targhe</button>
+          </div>
+        </div>
+        <input class="search" type="search" id="log-search" placeholder="Cerca data, targa, codice, telefono…" autocomplete="off" spellcheck="false">
+        <div class="toolbar">
+          <select id="log-filter" aria-label="Esito">
+            <option value="">Tutte le letture</option>
+            <option value="ok">Solo PIN mostrati</option>
+            <option value="ko">Solo tentativi falliti</option>
+          </select>
+          <span class="spacer"></span>
+          <button class="btn small" type="button" id="btn-log-refresh">Aggiorna</button>
+          <button class="btn small" type="button" id="btn-log-export">Esporta CSV</button>
+        </div>
+        <div class="log-head" id="log-head" aria-hidden="true" hidden>
+          <span>Data e ora</span><span>Targa</span><span>Esito</span><span>Codice</span><span>Telefono</span>
+        </div>
+        <ul class="log-list" id="log-list"></ul>
+        <p class="empty muted" id="log-empty" hidden></p>
       </div>
     </section>
   </main>
@@ -281,9 +304,9 @@
     <div class="dlg-body">
       <h2>Impostazioni</h2>
       <section class="set">
-        <h3>Repository GitHub</h3>
+        <h3>Server</h3>
         <p class="muted" data-repo></p>
-        <button class="btn small" type="button" data-act="reconnect">Modifica collegamento</button>
+        <button class="btn small" type="button" data-act="reconnect">Cambia chiave di gestione</button>
       </section>
       <section class="set">
         <h3>Password amministratore</h3>

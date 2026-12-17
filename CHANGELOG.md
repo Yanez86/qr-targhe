@@ -1,32 +1,3 @@
 # Novità
 
-Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
-
-## 2.0.0 — 2026-12-17
-- Installazione su NAS con Docker e tunnel Cloudflare, anche con uno script automatico.
-- Storico degli accessi: data e ora, targa, codice e telefono.
-- Il PIN si legge solo online, così ogni accesso viene registrato.
-
-## 1.6.0 — 2026-12-17
-- Grafica con i colori aziendali e carattere Inter.
-- iPhone: la pagina non scorre più di lato.
-- Numero di versione visibile nell'app.
-
-## 1.5.0 — 2026-12-17
-- Codice carta per ogni targa.
-
-## 1.4.0 — 2026-12-16
-- Codice di accesso chiesto a ogni lettura.
-- Corretto: Impostazioni bloccate dopo un aggiornamento.
-
-## 1.3.0 — 2026-12-16
-- Più codici di accesso al posto della password unica.
-
-## 1.2.0 — 2026-12-16
-- «Gestione» nascosta sui telefoni senza token.
-
-## 1.1.0 — 2026-12-16
-- QR appena creati leggibili subito.
-
-## 1.0.0 — 2026-12-16
-- Prima versione: archivio targa-PIN cifrato, QR stampabili, lettura con la fotocamera.
+Il changelog è in [nas/CHANGELOG.md](nas/CHANGELOG.md).

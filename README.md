@@ -9,7 +9,9 @@ App web installabile sul telefono (PWA) per gestire **targa, codice carta e PIN*
 
 Gira su un **NAS con Docker Compose** ed è raggiungibile da fuori con un **tunnel Cloudflare**, senza aprire porte sul router.
 
-Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
+Versione attuale e novità: [nas/CHANGELOG.md](nas/CHANGELOG.md).
+
+> **Com'è organizzato il repository.** La versione per NAS è nella cartella [`nas/`](nas/). La radice contiene ancora la versione 1.x pubblicata su GitHub Pages, che resta attiva finché non passi al NAS: a quel punto verrà sostituita da una pagina che rimanda al nuovo indirizzo, così le etichette già stampate continuano a funzionare.
 
 ---
 
@@ -41,7 +43,7 @@ Le voci del pannello di Cloudflare possono cambiare leggermente nel tempo.
 Collegati al NAS via SSH e lancia lo script, che chiede indirizzo pubblico e token del tunnel e fa tutto il resto: genera la chiave di gestione, prepara la cartella dei dati, può importare l'archivio dalla versione GitHub, costruisce e avvia i container e verifica che funzionino.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/claude/serene-rubin-mfspaz/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/nas/install.sh -o install.sh
 ```
 
 ```bash
@@ -53,7 +55,7 @@ Alla fine mostra l'indirizzo della Gestione e la **chiave di gestione**: salvala
 Se preferisci fare a mano, segui i punti seguenti.
 
 ### 2a. Copia i file sul NAS
-Scarica il progetto ([ZIP del branch](https://github.com/Yanez86/qr-targhe/archive/refs/heads/claude/serene-rubin-mfspaz.zip)) e copialo in una cartella del NAS, ad esempio `/volume1/docker/qr-targhe`. In alternativa usa `git clone`.
+Scarica il progetto ([ZIP](https://github.com/Yanez86/qr-targhe/archive/refs/heads/main.zip)) e copia **il contenuto della cartella `nas`** in una cartella del NAS, ad esempio `/volume1/docker/qr-targhe`. I comandi seguenti vanno dati da quella cartella.
 
 ### 2b. Configura
 Nella cartella del progetto:
@@ -203,18 +205,22 @@ docker compose up -d --build
 ## Struttura del progetto
 
 ```
-server/server.mjs     server: file dell'app, archivio, lettura dei PIN, storico
-Dockerfile            immagine Docker (Node.js 22 Alpine)
-docker-compose.yml    app + tunnel Cloudflare
-.env.example          modello della configurazione
-index.html, app.js    app web (lettura, scanner, gestione, storico)
-style.css             grafica, anche per la stampa delle etichette
-sw.js                 service worker (installazione sul telefono)
-manifest.webmanifest  dati per l'installazione come app
-icons/, lib/, fonts/  icone, librerie QR (vedi lib/README.md), carattere Inter (licenza OFL)
+nas/                       versione per NAS (2.x)
+  install.sh               installazione e aggiornamento automatici
+  server/server.mjs        server: file dell'app, archivio, lettura dei PIN, storico
+  Dockerfile               immagine Docker (Node.js 22 Alpine)
+  docker-compose.yml       app + tunnel Cloudflare
+  .env.example             modello della configurazione
+  index.html, app.js       app web (lettura, scanner, gestione, storico)
+  style.css, sw.js         grafica (anche per la stampa delle etichette), service worker
+  manifest.webmanifest     dati per l'installazione come app
+  icons/, lib/, fonts/     icone, librerie QR (vedi lib/README.md), carattere Inter (licenza OFL)
+  CHANGELOG.md             novità
+index.html, app.js, …      versione 1.x su GitHub Pages, attiva fino al passaggio al NAS
+data/db.json               archivio della versione 1.x
 ```
 
-Prova senza Docker, sul proprio computer (serve Node.js 22):
+Prova senza Docker, sul proprio computer (serve Node.js 22), dalla cartella `nas`:
 
 ```bash
 ADMIN_TOKEN=una-chiave-di-prova-lunga-almeno-20 DATA_DIR=./dati PORT=8080 node server/server.mjs

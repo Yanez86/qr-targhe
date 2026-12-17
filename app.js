@@ -1,26 +1,25 @@
 /*
- * QR Targhe — app web (PWA) servita dal server sul NAS (vedi server/server.mjs).
+ * QR Targhe — PWA statica pensata per GitHub Pages.
  *
- * Archivio: db.json sul server, sempre cifrato (vedi README.md).
+ * Archivio: data/db.json nel repository, sempre cifrato (vedi README.md).
  *  - Ogni QR contiene un segreto casuale di 128 bit (`s`). Da `s` si ricavano
- *    l'identificativo della voce e la chiave AES-GCM che cifra targa, carta e PIN.
- *  - L'elenco completo (con i segreti, per gestione e stampa) è cifrato con una
- *    chiave derivata dalla password amministratore (PBKDF2-SHA256): il server non la conosce.
- *  - Codici di accesso: la chiave principale è cifrata una volta per ogni codice.
- * Lettura: il telefono manda al server il segreto del QR (e il codice); il server
- * verifica, registra l'accesso e restituisce targa, carta e PIN.
- * Gestione: l'archivio si scrive con la chiave di gestione salvata sul dispositivo.
+ *    l'identificativo della voce e la chiave AES-GCM che cifra targa e PIN:
+ *    senza il QR il file pubblico non rivela nulla.
+ *  - L'elenco completo (con i segreti, per gestione e stampa) è cifrato con
+ *    una chiave derivata dalla password amministratore (PBKDF2-SHA256).
+ *  - Facoltativo: una password per chi scansiona, mescolata alla chiave di ogni voce.
+ * Scrittura: API GitHub "contents" con un token personale salvato solo sul dispositivo.
  */
 
 const APP = 'qr-targhe';
 /** Versione dell'app: è il ?v= con cui index.html carica questo file (vedi CHANGELOG.md). */
 const APP_VERSION = new URL(import.meta.url).searchParams.get('v') || 'sviluppo';
+const DB_PATH = 'data/db.json';
 const KDF_ITER = 600000;
-const LS_SRV = 'qrt.server';
+const LS_GH = 'qrt.github';
 const LS_ADMIN = 'qrt.adminKey';
-const LS_DEVICE = 'qrt.device';
-// chiavi delle versioni precedenti, da cancellare
-const LS_OLD_KEYS = ['qrt.opKey', 'qrt.accessKey', 'qrt.github'];
+// chiavi memorizzate dalle versioni precedenti: ora il codice si chiede a ogni lettura
+const LS_OLD_KEYS = ['qrt.opKey', 'qrt.accessKey'];
 const LS_PRINT = 'qrt.print';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -81,7 +80,7 @@ const randomCode = (len = 8) => {
 const randomPin = (len = 4) => [...crypto.getRandomValues(new Uint32Array(len))].map((n) => n % 10).join('');
 
 const APP_BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
-const qrUrl = (secret) => `${serverInfo?.publicUrl || APP_BASE}#k=${secret}`;
+const qrUrl = (secret) => `${APP_BASE}#k=${secret}`;
 
 function parseSecret(k) {
   return /^[A-Za-z0-9_-]{22}$/.test(k || '') ? b64urlToBytes(k) : null;
@@ -223,70 +222,111 @@ async function migrateIndex(index) {
   return index;
 }
 
-/* ============================== server ============================== */
+/* ============================== GitHub ============================== */
 
-function apiMessage(status, data) {
-  if (status === 401) return 'Chiave di gestione non valida.';
-  if (status === 429) return `Troppi tentativi: riprova tra ${Math.max(1, Math.ceil((data?.retryAfter || 60) / 60))} minuti.`;
-  if (status === 409 || status === 412) return "Conflitto: l'archivio è stato modificato da un altro dispositivo.";
-  if (status === 413) return "L'archivio è troppo grande.";
-  return data?.message || `Errore del server (${status}).`;
+function ghMessage(status, data) {
+  const msg = data?.message || '';
+  if (status === 401) return 'Token GitHub non valido o scaduto.';
+  if (status === 403 && /rate limit/i.test(msg)) return 'Limite di richieste GitHub raggiunto: riprova tra qualche minuto.';
+  if (status === 403) return 'Il token non ha i permessi necessari su questo repository (serve «Contents: Read and write»).';
+  if (status === 404) return 'Repository o branch non trovato. Controlla i nomi e che il token abbia accesso al repository.';
+  if (status === 409) return "Conflitto: l'archivio è stato modificato da un altro dispositivo.";
+  return `Errore GitHub ${status}${msg ? `: ${msg}` : ''}`;
 }
 
-const api = {
-  get cfg() { return store.get(LS_SRV); },
+const gh = {
+  get cfg() { return store.get(LS_GH); },
 
-  async req(path, { method = 'GET', body, headers = {}, token = this.cfg?.token, raw = false } = {}) {
+  async req(path, { method = 'GET', body, raw = false, cfg = this.cfg } = {}) {
     let res;
     try {
-      res = await fetch(`api/${path}`, {
+      res = await fetch(`https://api.github.com/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}${path}`, {
         method,
         cache: 'no-store',
         headers: {
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-          ...headers,
+          Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+          Authorization: `Bearer ${cfg.token}`,
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
         },
-        body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+        body: body ? JSON.stringify(body) : undefined,
       });
     } catch {
-      throw Object.assign(new Error('Server non raggiungibile: controlla la connessione.'), { status: 0 });
+      throw Object.assign(new Error('GitHub non raggiungibile: controlla la connessione.'), { status: 0 });
     }
-    const text = await res.text();
-    let data = null;
-    try { data = text ? JSON.parse(text) : null; } catch { /* risposta non JSON */ }
-    if (!res.ok) throw Object.assign(new Error(apiMessage(res.status, data)), { status: res.status, data });
-    return raw ? { text, etag: res.headers.get('ETag') } : data;
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw Object.assign(new Error(ghMessage(res.status, data)), { status: res.status });
+    }
+    return raw ? res.text() : res.json();
   },
 
-  async getDb(token) {
-    try {
-      const r = await this.req('db', { raw: true, ...(token ? { token } : {}) });
-      return { file: JSON.parse(r.text), sha: r.etag };
-    } catch (e) {
-      if (e.status === 404) return null;
-      throw e;
-    }
+  async getDb() {
+    const path = `/contents/${DB_PATH}?ref=${encodeURIComponent(this.cfg.branch)}`;
+    let meta;
+    try { meta = await this.req(path); } catch (e) { if (e.status === 404) return null; throw e; }
+    const text = meta.encoding === 'base64' && meta.content
+      ? atob(meta.content.replace(/\s/g, ''))
+      : await this.req(path, { raw: true }); // file oltre 1 MB
+    return { file: JSON.parse(text), sha: meta.sha };
   },
 
-  /** sha = ETag della versione letta; senza sha crea l'archivio, solo se non esiste già. */
   async putDb(file, sha) {
-    try {
-      await this.req('db', { method: 'PUT', body: JSON.stringify(file, null, 1), headers: sha ? { 'If-Match': sha } : { 'If-None-Match': '*' } });
-    } catch (e) {
-      if (e.status === 412) e.status = 409;
-      throw e;
-    }
+    await this.req(`/contents/${DB_PATH}`, {
+      method: 'PUT',
+      body: {
+        message: 'Aggiornamento archivio QR targhe',
+        content: btoa(JSON.stringify(file, null, 1)),
+        branch: this.cfg.branch,
+        ...(sha ? { sha } : {}),
+      },
+    });
   },
 };
 
-/** Informazioni del server: versione e indirizzo pubblico da usare nei QR. */
-let serverInfo = null;
-async function loadServerInfo() {
-  if (!serverInfo) {
-    try { serverInfo = await api.req('health', { token: null }); } catch { return {}; }
+function detectRepo() {
+  const m = location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i);
+  if (!m) return { owner: '', repo: '' };
+  const seg = location.pathname.split('/').filter(Boolean)[0];
+  return { owner: m[1], repo: seg && !/\.html?$/i.test(seg) ? seg : `${m[1]}.github.io` };
+}
+
+async function fetchPublicDb() {
+  let res;
+  try {
+    res = await fetch(`${DB_PATH}?t=${Date.now()}`, { cache: 'no-store' });
+  } catch {
+    throw new UserError('Sei offline', "Non riesco a scaricare l'archivio. Controlla la connessione e riprova.");
   }
-  return serverInfo;
+  if (res.status === 404) return null;
+  if (!res.ok) throw new UserError('Errore di rete', `Il server ha risposto con il codice ${res.status}.`);
+  return res.json();
+}
+
+/** Sui dispositivi di gestione legge da GitHub (dati subito aggiornati), altrimenti dal sito pubblicato. */
+async function loadDbForLookup() {
+  if (gh.cfg?.token) {
+    try { const r = await gh.getDb(); if (r) return r.file; } catch { /* ripiego sul sito */ }
+  }
+  return fetchPublicDb();
+}
+
+/**
+ * Copia sempre aggiornata letta dal repository pubblico tramite l'API GitHub,
+ * senza token. Si usa solo se il sito pubblicato non contiene ancora la voce
+ * (GitHub Pages impiega circa un minuto a ripubblicare dopo ogni modifica).
+ */
+async function fetchRepoDb() {
+  const { owner, repo } = gh.cfg?.owner ? gh.cfg : detectRepo();
+  if (!owner || !repo) return null;
+  try {
+    const res = await fetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${DB_PATH}`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/vnd.github.raw+json' },
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
 }
 
 /* ============================== interfaccia: helper ============================== */
@@ -431,14 +471,12 @@ function showView(name) {
   for (const a of $$('.nav a')) a.classList.toggle('active', a.dataset.nav === name);
   // «Gestione» compare nel menu solo sui dispositivi collegati a GitHub;
   // altrove si apre dall'indirizzo …/#admin
-  $('[data-nav="admin"]').hidden = !api.cfg?.token;
+  $('[data-nav="admin"]').hidden = !gh.cfg?.token;
   window.scrollTo(0, 0);
 }
 
 function route() {
   stopScan();
-  ++lookupSeq; // una lettura in corso non deve più riprendersi la schermata
-  for (const d of $$('dialog[open]')) d.close();
   const hash = location.hash.slice(1);
   const k = new URLSearchParams(hash).get('k');
   if (k) return showResult(k);
@@ -468,35 +506,30 @@ function showResultError(title, message) {
 
 async function showResult(k) {
   showView('result');
-  const seq = lookupSeq;
+  const seq = ++lookupSeq;
   setResult('loading');
   try {
-    if (!parseSecret(k)) throw new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
-    const device = await deviceInfo();
-    const ask = (code) => api.req('lookup', { method: 'POST', token: null, body: { k, device, ...(code ? { code } : {}) } });
-    let data;
-    try {
-      data = await ask();
-    } catch (e) {
-      if (e.data?.error !== 'code_required') throw lookupError(e);
-      data = await askPassword({
-        title: 'Codice di accesso',
-        message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
-        code: true,
-        remember: false,
-        async verify(input) {
-          const code = normCode(input);
-          if (!code) throw new Error('Inserisci il codice.');
-          try {
-            return await ask(code);
-          } catch (err) {
-            if (err.data?.error === 'code_invalid') throw new Error('Codice non valido o revocato.');
-            throw lookupError(err);
-          }
-        },
-      });
-      if (data == null) throw new Cancelled();
+    const secret = parseSecret(k);
+    if (!secret) throw new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
+    const id = await lookupId(secret);
+    let file = await loadDbForLookup().catch((e) => { if (e instanceof UserError) return { error: e }; throw e; });
+    let box = file?.entries?.[id];
+    if (!box) {
+      // il sito potrebbe non essere ancora aggiornato: provo la copia nel repository
+      const fresh = await fetchRepoDb();
+      if (fresh?.entries) { file = fresh; box = fresh.entries[id]; }
     }
+    if (file?.error) throw file.error;
+    if (!file) throw new UserError('Archivio non disponibile', "L'archivio delle targhe non è ancora stato creato.");
+    if (!box) {
+      throw new UserError('QR non riconosciuto',
+        "Questo QR non corrisponde a nessuna targa in archivio.\nSe hai usato «Rigenera QR» o hai eliminato la targa, le etichette precedenti non valgono più: usa il QR mostrato adesso in Gestione.");
+    }
+    const open = async (accessKey) => unseal(await entryKey(secret, accessKey), box, id);
+    let data;
+    if (!file.op) data = await open(null);
+    else if (file.op.wraps) data = await withAccessCode(file.op, open);
+    else data = await withOperatorKey(file.op, open); // archivio nel formato precedente
     if (seq !== lookupSeq) return;
     $('#res-plate').textContent = data.plate;
     $('#res-card').textContent = data.card || '';
@@ -507,68 +540,51 @@ async function showResult(k) {
   } catch (e) {
     if (seq !== lookupSeq) return;
     if (e instanceof Cancelled) return showResultError('PIN non mostrato', 'Serve un codice di accesso valido per vedere il PIN.');
+    if (e?.name === 'OperationError') return showResultError('Dati non leggibili', 'Non è stato possibile decifrare questa voce.');
     showResultError(e.title || 'Errore', e.message || String(e));
   }
 }
 
-/** Traduce le risposte del server in messaggi per chi scansiona. */
-function lookupError(e) {
-  const code = e.data?.error;
-  if (e.status === 0) return new UserError('Connessione assente', 'Per vedere il PIN serve la connessione: ogni lettura viene registrata sul server.');
-  if (code === 'not_found') return new UserError('QR non riconosciuto', "Questo QR non corrisponde a nessuna targa in archivio.\nSe hai usato «Rigenera QR» o hai eliminato la targa, le etichette precedenti non valgono più.");
-  if (code === 'too_many') return new UserError('Troppi tentativi', `Per sicurezza le letture sono sospese. Riprova tra ${Math.max(1, Math.ceil((e.data.retryAfter || 900) / 60))} minuti.`);
-  if (code === 'no_db') return new UserError('Archivio non disponibile', "L'archivio delle targhe non è ancora stato creato.");
-  if (code === 'old_format') return new UserError('Archivio da aggiornare', "L'amministratore deve aprire Gestione una volta per aggiornare l'archivio.");
-  if (code === 'bad_qr') return new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
-  return new UserError('Errore', e.message || String(e));
+/** Ricava la chiave principale usando la chiave di un codice; null se il codice non è abilitato. */
+async function unwrapMaster(op, codeKey) {
+  for (const w of op.wraps) {
+    try { return b64ToBytes((await unseal(codeKey, w, 'access')).k); } catch { /* non è questo */ }
+  }
+  return null;
 }
 
-/**
- * Descrizione del telefono registrata con ogni lettura: identificativo casuale
- * salvato sul telefono, modello, sistema e browser. Numero e IMEI non sono
- * accessibili a una pagina web.
- */
-let deviceCache = null;
-async function deviceInfo() {
-  if (deviceCache) return deviceCache;
-  let id = store.get(LS_DEVICE);
-  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,32}$/.test(id)) { id = b64url(rand(9)); store.set(LS_DEVICE, id); }
-  const ua = navigator.userAgent;
-  let model = '';
-  let os = '';
-  let browser = '';
-  const uad = navigator.userAgentData;
-  if (uad?.getHighEntropyValues) {
-    try {
-      const h = await uad.getHighEntropyValues(['model', 'platformVersion']);
-      model = h.model || '';
-      os = [uad.platform, h.platformVersion].filter(Boolean).join(' ');
-      browser = (uad.brands || []).map((b) => b.brand).find((b) => !/not.?a.?brand|chromium/i.test(b)) || '';
-    } catch { /* non disponibile */ }
-  }
-  const ios = ua.match(/(iPhone|iPad|iPod).*? OS (\d+)[_.](\d+)/);
-  const android = ua.match(/Android ([\d.]+)(?:; ([^;)]+))?/);
-  if (!os) {
-    if (ios) os = `iOS ${ios[2]}.${ios[3]}`;
-    else if (android) os = `Android ${android[1]}`;
-    else if (/Windows/.test(ua)) os = 'Windows';
-    else if (/Mac OS X/.test(ua)) os = 'macOS';
-    else if (/Linux/.test(ua)) os = 'Linux';
-  }
-  if (!model) {
-    if (ios) model = ios[1];
-    else if (android?.[2] && android[2].trim() !== 'K') model = android[2].trim();
-  }
-  if (!browser) {
-    browser = /SamsungBrowser/.test(ua) ? 'Samsung Internet'
-      : /EdgA?\/|EdgiOS/.test(ua) ? 'Edge'
-        : /FxiOS|Firefox/.test(ua) ? 'Firefox'
-          : /CriOS|Chrome/.test(ua) ? 'Chrome'
-            : /Safari/.test(ua) ? 'Safari' : '';
-  }
-  if (navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches) browser = `${browser} (app)`.trim();
-  deviceCache = { id, model, os, browser };
-  return deviceCache;
+/** Chiede il codice di accesso a ogni lettura: non viene mai memorizzato sul dispositivo. */
+async function withAccessCode(op, open) {
+  const data = await askPassword({
+    title: 'Codice di accesso',
+    message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
+    code: true,
+    remember: false,
+    async verify(input) {
+      const code = normCode(input);
+      if (!code) throw new Error('Inserisci il codice.');
+      const key = await pbkdf2(code, b64ToBytes(op.salt), op.iter);
+      const master = await unwrapMaster(op, key);
+      if (!master) throw new Error('Codice non valido o revocato.');
+      return open(master);
+    },
+  });
+  if (data == null) throw new Cancelled();
+  return data;
+}
+
+/** Formato precedente (password unica), finché Gestione non converte l'archivio. */
+async function withOperatorKey(op, open) {
+  const data = await askPassword({
+    title: 'Codice di accesso',
+    message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
+    remember: false,
+    async verify(pw) {
+      return open(await pbkdf2(pw, b64ToBytes(op.salt), op.iter));
+    },
+  });
+  if (data == null) throw new Cancelled();
+  return data;
 }
 
 /* ============================== scanner ============================== */
@@ -777,8 +793,13 @@ function adminMessage(title, text, { retry = 'Riprova' } = {}) {
 
 function fillSetup(error = '') {
   const form = $('#form-setup');
-  form.token.value = api.cfg?.token || '';
-  $('#btn-setup-cancel').hidden = !api.cfg?.token;
+  const cfg = gh.cfg || {};
+  const detected = detectRepo();
+  form.token.value = cfg.token || '';
+  form.owner.value = cfg.owner || detected.owner;
+  form.repo.value = cfg.repo || detected.repo;
+  form.branch.value = cfg.branchSet ? cfg.branch : '';
+  $('#btn-setup-cancel').hidden = !cfg.token;
   setFormError(form, error);
   adminPanel('setup');
 }
@@ -813,20 +834,20 @@ async function openIndex(file) {
 }
 
 /**
- * Legge l'archivio più recente dal server, applica `fn` e lo riscrive.
+ * Legge l'archivio più recente da GitHub, applica `fn` e lo riscrive.
  * In caso di conflitto (modifica da un altro dispositivo) riprova da capo.
  */
 async function mutate(label, fn) {
   return withBusy(label, async () => {
     for (let attempt = 1; ; attempt++) {
-      const remote = await api.getDb();
-      if (!remote) throw new Error('Archivio non trovato sul server: ricarica la pagina.');
+      const remote = await gh.getDb();
+      if (!remote) throw new Error("Archivio non trovato nel repository: ricarica la pagina.");
       const index = await openIndex(remote.file);
       const ctx = { index, admin: session.admin };
       const result = await fn(ctx);
       const file = await buildFile(ctx);
       try {
-        await api.putDb(file, remote.sha);
+        await gh.putDb(file, remote.sha);
       } catch (e) {
         if (e.status === 409 && attempt < 4) { await sleep(700 * attempt); continue; }
         throw e;
@@ -850,15 +871,10 @@ let adminSeq = 0;
 async function showAdmin() {
   showView('admin');
   const seq = ++adminSeq;
-  if (!window.isSecureContext || !crypto.subtle) {
-    adminMessage('Serve una connessione sicura', "La gestione funziona solo aprendo l'app dal suo indirizzo https (quello del tunnel Cloudflare).");
-    return;
-  }
-  if (!api.cfg?.token) { fillSetup(); return; }
+  if (!gh.cfg?.token) { fillSetup(); return; }
   if (!admin.index) adminPanel('loading');
   try {
-    await loadServerInfo();
-    const remote = await api.getDb();
+    const remote = await gh.getDb();
     if (seq !== adminSeq) return;
     if (!remote) { admin.index = null; adminPanel('create'); return; }
     admin.index = await openIndex(remote.file);
@@ -947,7 +963,7 @@ function updateSelectionUi() {
   const selVisible = visible.filter((it) => admin.selected.has(it.id)).length;
   all.checked = visible.length > 0 && selVisible === visible.length;
   all.indeterminate = selVisible > 0 && selVisible < visible.length;
-  $('#btn-print').textContent = n ? `Stampa QR (${n})` : 'Stampa QR';
+  $('#btn-print').textContent = n ? `Stampa QR (${n})` : 'Stampa QR (tutte)';
 }
 
 const findItem = (id) => admin.index?.items.find((it) => it.id === id);
@@ -1207,9 +1223,10 @@ function actExport() {
 
 function openSettings() {
   const dlg = $('#dlg-settings');
-  $('[data-repo]', dlg).textContent = `Indirizzo nei QR: ${serverInfo?.publicUrl || APP_BASE}`;
+  const cfg = gh.cfg;
+  $('[data-repo]', dlg).textContent = `${cfg.owner}/${cfg.repo} · branch ${cfg.branch}`;
   $('[data-codes-status]', dlg).textContent = codesStatus();
-  $('[data-changelog]', dlg).href = 'CHANGELOG.md';
+  $('[data-changelog]', dlg).href = `https://github.com/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/blob/${cfg.branch.split('/').map(encodeURIComponent).join('/')}/CHANGELOG.md`;
   const act = (name) => $(`[data-act="${name}"]`, dlg);
 
   const run = (fn) => () => { dlg.close(); fn(); };
@@ -1227,11 +1244,11 @@ function openSettings() {
   act('logout').onclick = run(async () => {
     const ok = await confirmBox({
       title: 'Uscire da questo dispositivo?',
-      message: 'Verranno cancellate da questo dispositivo la chiave di gestione e le password memorizzate. I dati sul server non vengono toccati.',
+      message: 'Verranno cancellati da questo dispositivo il token GitHub e le password memorizzate. I dati su GitHub non vengono toccati.',
       ok: 'Esci', danger: true,
     });
     if (!ok) return;
-    for (const k of [LS_SRV, LS_ADMIN]) store.set(k, null);
+    for (const k of [LS_GH, LS_ADMIN]) store.set(k, null);
     session.admin = null;
     admin.index = null;
     admin.selected.clear();
@@ -1354,91 +1371,6 @@ function openCodes() {
   if (!dlg.open) dlg.showModal();
 }
 
-/* ============================== storico accessi ============================== */
-
-const logState = { entries: [], total: 0, retention: 0, codes: new Map(), plates: new Map() };
-const LOG_RESULTS = {
-  ok: ['PIN mostrato', 'ok'],
-  codice_errato: ['Codice errato', 'ko'],
-  non_trovato: ['QR non valido', 'warn'],
-};
-
-async function showLog() {
-  adminPanel('log');
-  $('#log-list').innerHTML = '';
-  $('#log-head').hidden = true;
-  const empty = $('#log-empty');
-  empty.textContent = 'Caricamento…';
-  empty.hidden = false;
-  try {
-    const data = await api.req('log?limit=20000');
-    logState.entries = data.entries || [];
-    logState.total = data.total || 0;
-    logState.retention = data.retentionDays || 0;
-    // impronte dei codici e identificativi dei QR, per mostrare nomi leggibili
-    logState.codes = new Map();
-    for (const c of admin.index?.access?.codes || []) logState.codes.set(b64url(await hkdf(b64ToBytes(c.key), 'tag', 72)), c);
-    logState.plates = new Map();
-    for (const it of admin.index?.items || []) logState.plates.set(await lookupId(b64urlToBytes(it.s)), it.plate);
-    renderLog();
-  } catch (e) {
-    if (e?.status === 401) { fillSetup(e.message); return; }
-    empty.textContent = e.message || String(e);
-  }
-}
-
-function logRow(e) {
-  const [label, kind] = LOG_RESULTS[e.r] || [e.r, 'warn'];
-  const c = e.tag ? logState.codes.get(e.tag) : null;
-  const d = e.dev || {};
-  return {
-    e,
-    label,
-    kind,
-    plate: e.plate || logState.plates.get(e.id) || '',
-    code: e.r !== 'ok' ? '' : c ? c.code : e.tag ? 'codice revocato' : 'senza codice',
-    note: c?.note || '',
-    phone: [d.model, d.os, d.browser].filter(Boolean).join(' · ') || 'sconosciuto',
-    deviceId: d.id || '',
-    when: new Date(e.t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    net: [e.ip, e.cc].filter(Boolean).join(' · '),
-  };
-}
-
-function filteredLog() {
-  const q = $('#log-search').value.trim().toLowerCase();
-  const f = $('#log-filter').value;
-  return logState.entries.map(logRow).filter((r) =>
-    (!f || (f === 'ok' ? r.e.r === 'ok' : r.e.r !== 'ok'))
-    && (!q || [r.when, r.plate, r.label, r.code, r.note, r.phone, r.deviceId, r.net].join(' ').toLowerCase().includes(q)));
-}
-
-function renderLog() {
-  const rows = filteredLog();
-  const shown = rows.slice(0, 1000);
-  $('#log-count').textContent = logState.total;
-  $('#log-list').innerHTML = shown.map((r) => `<li class="log-row ${r.kind}">
-      <span class="l-when">${esc(r.when)}</span>
-      <span class="l-plate">${r.plate ? `<span class="mini-plate">${esc(r.plate)}</span>` : '<span class="muted nil">—</span>'}</span>
-      <span class="l-res"><span class="pill ${r.kind}">${esc(r.label)}</span></span>
-      <span class="l-code">${r.code ? `<b>${esc(r.code)}</b>${r.note ? ` <span class="muted">${esc(r.note)}</span>` : ''}` : '<span class="muted nil">—</span>'}</span>
-      <span class="l-phone">${esc(r.phone)}<small class="muted">${esc([r.deviceId && `#${r.deviceId.slice(0, 6)}`, r.net].filter(Boolean).join(' · '))}</small></span>
-    </li>`).join('');
-  $('#log-head').hidden = !rows.length;
-  const empty = $('#log-empty');
-  if (!logState.entries.length) empty.textContent = `Nessun accesso registrato. Le letture restano in archivio per ${logState.retention} giorni.`;
-  else if (!rows.length) empty.textContent = 'Nessun accesso corrisponde alla ricerca.';
-  else empty.textContent = rows.length > shown.length ? `Mostrati i ${shown.length} più recenti su ${rows.length}: usa la ricerca o esporta il CSV.` : '';
-  empty.hidden = !empty.textContent;
-}
-
-function exportLog() {
-  const head = ['Data e ora', 'Esito', 'Targa', 'Codice', 'Nota codice', 'Telefono', 'ID telefono', 'IP', 'Paese'].join(';');
-  const lines = filteredLog().map((r) => [r.when, r.label, r.plate, r.code, r.note, r.phone, r.deviceId, r.e.ip || '', r.e.cc || ''].map(csvCell).join(';'));
-  const bom = String.fromCharCode(0xfeff);
-  download(new Blob([bom + [head, ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' }), `accessi-${new Date().toISOString().slice(0, 10)}.csv`);
-}
-
 /* ============================== avvio ============================== */
 
 function wire() {
@@ -1466,51 +1398,30 @@ function wire() {
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; $('#btn-install').hidden = false; });
   $('#btn-install').onclick = async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice.catch(() => {}); installEvent = null; $('#btn-install').hidden = true; };
 
-  // collegamento al server con la chiave di gestione
+  // collegamento GitHub
   $('#form-setup').addEventListener('submit', async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const token = form.token.value.trim();
+    const cfg = { token: form.token.value.trim(), owner: form.owner.value.trim(), repo: form.repo.value.trim(), branch: form.branch.value.trim() };
     setFormError(form, '');
     setFormBusy(form, true);
     try {
-      await api.getDb(token); // risponde 200 o 404 solo se la chiave è giusta
-      store.set(LS_SRV, { token });
+      const info = await gh.req('', { cfg });
+      const branch = cfg.branch || info.default_branch;
+      try {
+        await gh.req(`/branches/${branch.split('/').map(encodeURIComponent).join('/')}`, { cfg });
+      } catch (err) {
+        if (err.status === 404) throw new Error(`Il branch «${branch}» non esiste nel repository.`);
+        throw err;
+      }
+      store.set(LS_GH, { ...cfg, branch, branchSet: !!cfg.branch });
       admin.index = null;
-      toast('Gestione collegata');
+      toast('Repository collegato');
       showAdmin();
     } catch (err) {
       setFormError(form, err.message);
     } finally {
       setFormBusy(form, false);
-    }
-  });
-
-  // archivio esistente, ad esempio data/db.json della versione su GitHub
-  $('#import-db').addEventListener('change', async (e) => {
-    const input = e.currentTarget;
-    const file = input.files?.[0];
-    input.value = '';
-    if (!file) return;
-    const form = $('#form-create');
-    setFormError(form, '');
-    try {
-      const obj = JSON.parse(await file.text());
-      if (obj?.format !== APP || !obj.admin || !obj.entries) throw new Error('Il file scelto non è un archivio di QR Targhe (db.json).');
-      const n = Object.keys(obj.entries).length;
-      const ok = await confirmBox({
-        title: 'Caricare questo archivio?',
-        message: `Contiene ${n} targhe. Dopo il caricamento ti verrà chiesta la sua password amministratore. Password, codici di accesso e QR già stampati restano validi.`,
-        ok: 'Carica',
-      });
-      if (!ok) return;
-      await withBusy('Caricamento archivio…', () => api.putDb(obj, null));
-      admin.index = null;
-      session.admin = null;
-      toast('Archivio caricato');
-      showAdmin();
-    } catch (err) {
-      setFormError(form, err instanceof SyntaxError ? 'Il file non è un JSON valido.' : (err.message || String(err)));
     }
   });
 
@@ -1526,10 +1437,10 @@ function wire() {
     setFormBusy(form, true);
     try {
       await withBusy('Creazione archivio…', async () => {
-        if (await api.getDb()) throw new Error('Sul server esiste già un archivio: ricarica la pagina.');
+        if (await gh.getDb()) throw new Error("Nel repository esiste già un archivio: ricarica la pagina.");
         const adminKey = await newPasswordKey(pw);
         const index = { v: 2, access: null, items: [] };
-        await api.putDb(await buildFile({ index, admin: adminKey }), null);
+        await gh.putDb(await buildFile({ index, admin: adminKey }), null);
         session.admin = adminKey;
         store.set(LS_ADMIN, { salt: adminKey.salt, key: bytesToB64(adminKey.key) });
         admin.index = index;
@@ -1557,12 +1468,6 @@ function wire() {
   $('#btn-add').onclick = () => actAdd();
   $('#btn-import').onclick = () => actImport();
   $('#btn-settings').onclick = () => openSettings();
-  $('#btn-log').onclick = () => showLog();
-  $('#btn-log-back').onclick = () => { adminPanel('main'); renderList(); };
-  $('#btn-log-refresh').onclick = () => showLog();
-  $('#btn-log-export').onclick = () => exportLog();
-  $('#log-search').addEventListener('input', () => renderLog());
-  $('#log-filter').addEventListener('change', () => renderLog());
   $('#search').addEventListener('input', () => renderList());
   $('#chk-all').addEventListener('change', (e) => {
     for (const it of visibleItems()) e.target.checked ? admin.selected.add(it.id) : admin.selected.delete(it.id);

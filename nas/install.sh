@@ -2,7 +2,7 @@
 # QR Targhe — installazione e aggiornamento su NAS con Docker Compose e tunnel Cloudflare.
 #
 # Sul NAS, via SSH:
-#   curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/claude/serene-rubin-mfspaz/install.sh -o install.sh
+#   curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/nas/install.sh -o install.sh
 #   sudo bash install.sh
 #
 # Rilanciato più tardi aggiorna l'app: il file .env e la cartella dati non vengono toccati.
@@ -13,12 +13,12 @@
 #   --tunnel-token TOKEN   token del tunnel Cloudflare (va bene anche tutto il comando con --token)
 #   --import-github        importa l'archivio attuale dalla versione su GitHub
 #   --no-import            non importarlo
-#   --branch NOME          branch da scaricare (predefinito: quello della versione per NAS)
+#   --branch NOME          branch da scaricare (predefinito: main)
 #   --from CARTELLA        usa i file di una cartella locale invece di scaricarli
 set -euo pipefail
 
 REPO="Yanez86/qr-targhe"
-BRANCH="claude/serene-rubin-mfspaz"
+BRANCH="main"
 GITHUB_DB="https://raw.githubusercontent.com/${REPO}/main/data/db.json"
 ALT_NODE_IMAGE="public.ecr.aws/docker/library/node:22-alpine"
 
@@ -110,6 +110,8 @@ else
   tar -xzf "$TMP/app.tar.gz" -C "$TMP/src"
   SRC="$(find "$TMP/src" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 fi
+# nel repository la versione per NAS è nella cartella nas/
+if [ -f "$SRC/nas/docker-compose.yml" ]; then SRC="$SRC/nas"; fi
 [ -f "$SRC/docker-compose.yml" ] && [ -f "$SRC/server/server.mjs" ] || die "I file scaricati non sono quelli attesi (manca docker-compose.yml o server/server.mjs)."
 for item in "$SRC"/* "$SRC"/.[!.]*; do
   [ -e "$item" ] || continue

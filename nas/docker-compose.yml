@@ -7,7 +7,7 @@ name: qr-targhe
 services:
   app:
     build: .
-    image: qr-targhe:2.1.0
+    image: qr-targhe:2.2.0
     restart: unless-stopped
     # utente e gruppo proprietari della cartella ./dati sul NAS
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -15,12 +15,14 @@ services:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Imposta ADMIN_TOKEN nel file .env}
       PUBLIC_URL: ${PUBLIC_URL?Imposta PUBLIC_URL nel file .env}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-365}
+      # porta interna dell'app: nel tunnel Cloudflare il servizio è http://app:APP_PORT
+      PORT: ${APP_PORT:-8765}
     volumes:
       - ./dati:/data
     # Il tunnel raggiunge l'app dalla rete interna di Docker: nessuna porta va aperta sul NAS.
     # Solo per una prova in rete locale si può togliere il commento (senza https la gestione non funziona):
     # ports:
-    #   - "8080:8080"
+    #   - "${APP_PORT:-8765}:${APP_PORT:-8765}"
 
   tunnel:
     image: cloudflare/cloudflared:latest

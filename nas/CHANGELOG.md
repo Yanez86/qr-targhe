@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.2.0 — 2026-12-17
+- Porta dell'app configurabile: quella predefinita ora è 8765.
+
 ## 2.1.0 — 2026-12-17
 - Prova senza dominio, con un indirizzo temporaneo di Cloudflare.
 

@@ -4,6 +4,6 @@
 # Si attiva con la riga COMPOSE_FILE nel file .env (la scrive install.sh --prova).
 services:
   tunnel:
-    command: tunnel --no-autoupdate --url http://app:8080
+    command: tunnel --no-autoupdate --url http://app:${APP_PORT:-8765}
     environment:
       TUNNEL_TOKEN: ""

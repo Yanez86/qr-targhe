@@ -11,6 +11,7 @@
 #   --dir PERCORSO         cartella di installazione (predefinita: /volume1/docker/qr-targhe se esiste /volume1, altrimenti /opt/qr-targhe)
 #   --url INDIRIZZO        indirizzo pubblico dell'app, es. https://qr.tuodominio.it/
 #   --tunnel-token TOKEN   token del tunnel Cloudflare (va bene anche tutto il comando con --token)
+#   --port NUMERO          porta interna dell'app (predefinita 8765): in Cloudflare il servizio è http://app:NUMERO
 #   --prova                prova senza dominio: indirizzo temporaneo *.trycloudflare.com (cambia a ogni riavvio)
 #
 # Per passare dalla prova al tuo dominio rilancia lo script con --url e --tunnel-token:
@@ -53,7 +54,7 @@ fi
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 # ---------- opzioni ----------
-DIR=''; URL=''; TUNNEL=''; IMPORT=''; FROM=''; PROVA=''
+DIR=''; URL=''; TUNNEL=''; IMPORT=''; FROM=''; PROVA=''; PORT_OPT=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:-}"; shift 2 ;;
@@ -61,6 +62,7 @@ while [ $# -gt 0 ]; do
     --tunnel-token) TUNNEL="${2:-}"; shift 2 ;;
     --import-github) IMPORT=si; shift ;;
     --prova) PROVA=si; shift ;;
+    --port) PORT_OPT="${2:-}"; shift 2 ;;
     --no-import) IMPORT=no; shift ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
     --from) FROM="${2:-}"; shift 2 ;;
@@ -135,6 +137,10 @@ ok "versione ${VERSION:-?}"
 # ---------- 4. configurazione (.env) ----------
 step "Configurazione"
 NEW_TOKEN=''
+if [ -n "$PORT_OPT" ]; then
+  case "$PORT_OPT" in *[!0-9]*) die "Porta non valida: $PORT_OPT" ;; esac
+  [ "$PORT_OPT" -ge 1024 ] && [ "$PORT_OPT" -le 65535 ] || die "La porta deve essere tra 1024 e 65535."
+fi
 PROVA_FILE='COMPOSE_FILE=docker-compose.yml:docker-compose.prova.yml'
 norm_url() { # indirizzo pubblico: https obbligatorio, / finale
   local u
@@ -171,6 +177,14 @@ if [ "$MODE" = aggiornamento ]; then
   else
     ok "file .env già presente: configurazione invariata"
   fi
+  if [ -n "$PORT_OPT" ]; then
+    set_env APP_PORT "$PORT_OPT"
+    warn "Porta dell'app impostata a $PORT_OPT: in Cloudflare il servizio del tunnel deve diventare http://app:$PORT_OPT"
+  elif ! grep -q '^APP_PORT=' "$DIR/.env"; then
+    # installazione precedente alla 2.2.0: resta sulla porta di prima, così il tunnel continua a funzionare
+    set_env APP_PORT 8080
+    ok "porta dell'app: 8080, come nella versione precedente"
+  fi
 else
   if [ -z "$PROVA" ]; then
     if [ -n "$URL$TUNNEL" ] || [ "$TTY" != 1 ]; then PROVA=no
@@ -201,6 +215,7 @@ else
 ADMIN_TOKEN=${NEW_TOKEN}
 PUBLIC_URL=${URL}
 CLOUDFLARE_TUNNEL_TOKEN=${TUNNEL}
+APP_PORT=${PORT_OPT:-8765}
 LOG_RETENTION_DAYS=365
 PUID=1000
 PGID=1000
@@ -214,6 +229,7 @@ envval() { sed -n "s/^$1=//p" "$DIR/.env" | tail -n 1; }
 PUID="$(envval PUID)"; PUID="${PUID:-1000}"
 PGID="$(envval PGID)"; PGID="${PGID:-1000}"
 URL="$(envval PUBLIC_URL)"
+APP_PORT="$(envval APP_PORT)"; APP_PORT="${APP_PORT:-8765}"
 IN_PROVA=0
 grep -q '^COMPOSE_FILE=.*prova' "$DIR/.env" && IN_PROVA=1
 
@@ -309,7 +325,7 @@ if [ "$TUNNEL_OK" = 1 ] && command -v curl >/dev/null 2>&1; then
   if curl -fsS --max-time 15 "${URL}api/health" > "$TMP/health" 2>/dev/null && grep -q '"ok":true' "$TMP/health"; then
     ok "${URL} risponde"
   else
-    warn "${URL} non risponde ancora. In Cloudflare l'hostname pubblico deve puntare a http://app:8080; la prima volta possono servire alcuni minuti."
+    warn "${URL} non risponde ancora. In Cloudflare l'hostname pubblico deve puntare a http://app:${APP_PORT}; la prima volta possono servire alcuni minuti."
   fi
 fi
 
@@ -325,7 +341,9 @@ if [ -n "$NEW_TOKEN" ]; then
 else
   printf '  Chiave di gestione: invariata (file %s/.env)\n' "$DIR"
 fi
-printf '  Dati:       %s/dati\n\n' "$DIR"
+printf '  Dati:       %s/dati\n' "$DIR"
+if [ "$IN_PROVA" != 1 ]; then printf '  Servizio da indicare nel tunnel Cloudflare: %shttp://app:%s%s\n' "$B" "$APP_PORT" "$N"; fi
+printf '\n'
 if [ "$MODE" = installazione ]; then
   printf 'Prossimo passo: apri la Gestione, inserisci la chiave e '
   if [ -f "$DIR/dati/db.json" ]; then printf 'poi la password amministratore dell'"'"'archivio.\n'

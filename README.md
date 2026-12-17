@@ -36,7 +36,7 @@ Versione attuale e novità: [nas/CHANGELOG.md](nas/CHANGELOG.md).
 2. Dagli un nome (es. `qr-targhe`). Cloudflare mostra un comando di installazione: copia **solo il token**, la lunga sequenza dopo `--token`. Il programma non va installato: ci pensa Docker.
 3. Nella scheda **Public Hostname** aggiungi:
    - *Subdomain*: `qr`, *Domain*: il tuo dominio;
-   - *Service*: tipo **HTTP**, URL **`app:8080`**.
+   - *Service*: tipo **HTTP**, URL **`app:8765`** (8765 è la porta interna dell'app, voce `APP_PORT` del file `.env`).
 
 Le voci del pannello di Cloudflare possono cambiare leggermente nel tempo.
 
@@ -87,6 +87,7 @@ Apri `.env` e compila:
 | `ADMIN_TOKEN` | la **chiave di gestione**, almeno 20 caratteri casuali (es. il risultato di `openssl rand -base64 32`) |
 | `PUBLIC_URL` | l'indirizzo pubblico, con `https://` e `/` finale: è quello che finisce nei QR, **sceglilo una volta e non cambiarlo** |
 | `CLOUDFLARE_TUNNEL_TOKEN` | il token del tunnel copiato al punto 1 |
+| `APP_PORT` | porta interna dell'app, predefinita `8765`: nel tunnel il servizio è `http://app:APP_PORT` |
 | `LOG_RETENTION_DAYS` | per quanti giorni conservare lo storico degli accessi (predefinito 365) |
 | `PUID`, `PGID` | utente e gruppo proprietari della cartella `dati` (il comando `id` sul NAS li mostra) |
 
@@ -239,7 +240,7 @@ data/db.json               archivio della versione 1.x
 Prova senza Docker, sul proprio computer (serve Node.js 22), dalla cartella `nas`:
 
 ```bash
-ADMIN_TOKEN=una-chiave-di-prova-lunga-almeno-20 DATA_DIR=./dati PORT=8080 node server/server.mjs
+ADMIN_TOKEN=una-chiave-di-prova-lunga-almeno-20 DATA_DIR=./dati node server/server.mjs
 ```
 
-Poi apri <http://localhost:8080/>: su `localhost` fotocamera e cifratura funzionano anche senza https.
+Poi apri <http://localhost:8765/>: su `localhost` fotocamera e cifratura funzionano anche senza https.

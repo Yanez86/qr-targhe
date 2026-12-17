@@ -5,7 +5,7 @@ ARG NODE_IMAGE=node:22-alpine
 FROM ${NODE_IMAGE}
 
 ENV NODE_ENV=production \
-    PORT=8080 \
+    PORT=8765 \
     DATA_DIR=/data \
     PUBLIC_DIR=/app/public
 
@@ -23,10 +23,10 @@ COPY fonts /app/public/fonts
 RUN mkdir -p /data && chown node:node /data
 USER node
 
-EXPOSE 8080
+EXPOSE 8765
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/api/health > /dev/null || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT}/api/health" > /dev/null || exit 1
 
 CMD ["node", "/app/server.mjs"]

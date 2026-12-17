@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 /* ------------------------------ configurazione ------------------------------ */
 
 const env = process.env;
-const PORT = Number(env.PORT || 8080);
+const PORT = Number(env.PORT || 8765);
 const DATA_DIR = path.resolve(env.DATA_DIR || '/data');
 const PUBLIC_DIR = path.resolve(env.PUBLIC_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const ADMIN_TOKEN = env.ADMIN_TOKEN || '';

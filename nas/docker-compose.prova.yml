@@ -1,0 +1,9 @@
+# Modalità prova: tunnel temporaneo di Cloudflare, senza dominio né account.
+# L'indirizzo (https://….trycloudflare.com) è casuale e cambia a ogni riavvio del tunnel:
+# va bene per provare l'app, non per stampare etichette.
+# Si attiva con la riga COMPOSE_FILE nel file .env (la scrive install.sh --prova).
+services:
+  tunnel:
+    command: tunnel --no-autoupdate --url http://app:8080
+    environment:
+      TUNNEL_TOKEN: ""

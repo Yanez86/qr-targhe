@@ -11,6 +11,10 @@
 #   --dir PERCORSO         cartella di installazione (predefinita: /volume1/docker/qr-targhe se esiste /volume1, altrimenti /opt/qr-targhe)
 #   --url INDIRIZZO        indirizzo pubblico dell'app, es. https://qr.tuodominio.it/
 #   --tunnel-token TOKEN   token del tunnel Cloudflare (va bene anche tutto il comando con --token)
+#   --prova                prova senza dominio: indirizzo temporaneo *.trycloudflare.com (cambia a ogni riavvio)
+#
+# Per passare dalla prova al tuo dominio rilancia lo script con --url e --tunnel-token:
+# chiave di gestione e dati restano gli stessi.
 #   --import-github        importa l'archivio attuale dalla versione su GitHub
 #   --no-import            non importarlo
 #   --branch NOME          branch da scaricare (predefinito: main)
@@ -49,13 +53,14 @@ fi
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH:-}"
 
 # ---------- opzioni ----------
-DIR=''; URL=''; TUNNEL=''; IMPORT=''; FROM=''
+DIR=''; URL=''; TUNNEL=''; IMPORT=''; FROM=''; PROVA=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --dir) DIR="${2:-}"; shift 2 ;;
     --url) URL="${2:-}"; shift 2 ;;
     --tunnel-token) TUNNEL="${2:-}"; shift 2 ;;
     --import-github) IMPORT=si; shift ;;
+    --prova) PROVA=si; shift ;;
     --no-import) IMPORT=no; shift ;;
     --branch) BRANCH="${2:-}"; shift 2 ;;
     --from) FROM="${2:-}"; shift 2 ;;
@@ -130,20 +135,60 @@ ok "versione ${VERSION:-?}"
 # ---------- 4. configurazione (.env) ----------
 step "Configurazione"
 NEW_TOKEN=''
+PROVA_FILE='COMPOSE_FILE=docker-compose.yml:docker-compose.prova.yml'
+norm_url() { # indirizzo pubblico: https obbligatorio, / finale
+  local u
+  u="$(printf '%s' "$1" | tr -d '[:space:]')"
+  case "$u" in http://*) die "L'indirizzo deve usare https://" ;; https://*) ;; '') die "Serve l'indirizzo pubblico." ;; *) u="https://$u" ;; esac
+  case "$u" in */) ;; *) u="$u/" ;; esac
+  grep -Eq '^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:[0-9]+)?(/[^ ]*)?$' <<< "$u" || die "Indirizzo non valido: $u"
+  printf '%s' "$u"
+}
+norm_token() { # va bene anche il comando intero («… --token TOKEN» o «cloudflared service install TOKEN»): tengo l'ultima parola
+  local t
+  t="$(printf '%s' "$1" | awk '{ print $NF }')"
+  [ -n "$t" ] || die "Serve il token del tunnel Cloudflare."
+  printf '%s' "$t"
+}
+set_env() { # set_env CHIAVE VALORE: sostituisce o aggiunge la riga in .env, mantenendo i permessi del file
+  K="$1" V="$2" awk 'BEGIN { done = 0 }
+    index($0, ENVIRON["K"] "=") == 1 { print ENVIRON["K"] "=" ENVIRON["V"]; done = 1; next }
+    { print }
+    END { if (!done) print ENVIRON["K"] "=" ENVIRON["V"] }' "$DIR/.env" > "$TMP/env.nuovo"
+  cat "$TMP/env.nuovo" > "$DIR/.env"
+}
+
 if [ "$MODE" = aggiornamento ]; then
-  ok "file .env già presente: configurazione invariata"
+  if [ -n "$URL" ] || [ -n "$TUNNEL" ]; then
+    [ -n "$URL" ] && [ -n "$TUNNEL" ] || die "Per passare al tuo dominio servono sia --url sia --tunnel-token."
+    URL="$(norm_url "$URL")"
+    TUNNEL="$(norm_token "$TUNNEL")"
+    set_env PUBLIC_URL "$URL"
+    set_env CLOUDFLARE_TUNNEL_TOKEN "$TUNNEL"
+    grep -v '^COMPOSE_FILE=' "$DIR/.env" > "$TMP/env.nuovo" || true
+    cat "$TMP/env.nuovo" > "$DIR/.env"
+    ok "configurazione aggiornata: indirizzo $URL e tunnel del tuo dominio"
+  else
+    ok "file .env già presente: configurazione invariata"
+  fi
 else
-  # indirizzo pubblico
-  [ -n "$URL" ] || URL="$(ask 'Indirizzo pubblico dell'"'"'app, es. https://qr.tuodominio.it/')"
-  URL="$(printf '%s' "$URL" | tr -d '[:space:]')"
-  case "$URL" in http://*) die "L'indirizzo deve usare https://" ;; https://*) ;; '') die "Serve l'indirizzo pubblico." ;; *) URL="https://$URL" ;; esac
-  case "$URL" in */) ;; *) URL="$URL/" ;; esac
-  grep -Eq '^https://[A-Za-z0-9.-]+\.[A-Za-z]{2,}(:[0-9]+)?(/[^ ]*)?$' <<< "$URL" || die "Indirizzo non valido: $URL"
-  # token del tunnel
-  [ -n "$TUNNEL" ] || TUNNEL="$(ask 'Token del tunnel Cloudflare (va bene anche tutto il comando con --token)')"
-  # va bene anche il comando intero («… --token TOKEN» o «cloudflared service install TOKEN»): tengo l'ultima parola
-  TUNNEL="$(printf '%s' "$TUNNEL" | awk '{ print $NF }')"
-  [ -n "$TUNNEL" ] || die "Serve il token del tunnel Cloudflare."
+  if [ -z "$PROVA" ]; then
+    if [ -n "$URL$TUNNEL" ] || [ "$TTY" != 1 ]; then PROVA=no
+    else
+      a="$(ask 'Usi il tuo dominio su Cloudflare (d) o fai una prova con un indirizzo temporaneo, senza dominio (p)?' 'd')"
+      case "$a" in [pP]*) PROVA=si ;; *) PROVA=no ;; esac
+    fi
+  fi
+  if [ "$PROVA" = si ]; then
+    URL=''
+    TUNNEL='non-usato-in-prova'
+    ok "prova: indirizzo temporaneo *.trycloudflare.com, nessun dominio o account necessario"
+  else
+    [ -n "$URL" ] || URL="$(ask 'Indirizzo pubblico dell'"'"'app, es. https://qr.tuodominio.it/')"
+    URL="$(norm_url "$URL")"
+    [ -n "$TUNNEL" ] || TUNNEL="$(ask 'Token del tunnel Cloudflare (va bene anche tutto il comando con --token)')"
+    TUNNEL="$(norm_token "$TUNNEL")"
+  fi
   # chiave di gestione
   if command -v openssl >/dev/null 2>&1; then NEW_TOKEN="$(openssl rand -hex 24)"
   else NEW_TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
@@ -160,6 +205,7 @@ LOG_RETENTION_DAYS=365
 PUID=1000
 PGID=1000
 EOF
+    if [ "$PROVA" = si ]; then printf '# prova con indirizzo temporaneo (togli questa riga per usare il tuo dominio)\n%s\n' "$PROVA_FILE" >> "$DIR/.env"; fi
   )
   chmod 600 "$DIR/.env"
   ok "file .env creato (leggibile solo dall'amministratore)"
@@ -168,6 +214,8 @@ envval() { sed -n "s/^$1=//p" "$DIR/.env" | tail -n 1; }
 PUID="$(envval PUID)"; PUID="${PUID:-1000}"
 PGID="$(envval PGID)"; PGID="${PGID:-1000}"
 URL="$(envval PUBLIC_URL)"
+IN_PROVA=0
+grep -q '^COMPOSE_FILE=.*prova' "$DIR/.env" && IN_PROVA=1
 
 # ---------- 5. cartella dei dati ----------
 step "Cartella dei dati"
@@ -223,7 +271,23 @@ ok "app attiva"
 
 step "Avvio del tunnel Cloudflare"
 TUNNEL_OK=0
-if "${COMPOSE[@]}" up -d --no-build tunnel; then
+if [ "$IN_PROVA" = 1 ]; then
+  if "${COMPOSE[@]}" up -d --no-build --force-recreate tunnel; then
+    QUICK=''
+    for _ in $(seq 1 30); do
+      QUICK="$(grep -oE 'https://[a-z0-9]+(-[a-z0-9]+)+\.trycloudflare\.com' < <("${COMPOSE[@]}" logs tunnel 2>&1) | tail -n 1 || true)"
+      [ -n "$QUICK" ] && break
+      sleep 2
+    done
+    if [ -n "$QUICK" ]; then URL="$QUICK/"; TUNNEL_OK=1; ok "indirizzo temporaneo: $QUICK"
+    else
+      warn "Non trovo l'indirizzo temporaneo. Guarda i messaggi del tunnel con:"
+      warn "  sudo ${COMPOSE[*]} logs tunnel"
+    fi
+  else
+    warn "Avvio del tunnel non riuscito (se Docker Hub limita gli scaricamenti, rilancia lo script tra qualche minuto)."
+  fi
+elif "${COMPOSE[@]}" up -d --no-build tunnel; then
   for _ in $(seq 1 15); do
     if grep -q 'Registered tunnel connection' < <("${COMPOSE[@]}" logs tunnel 2>&1); then TUNNEL_OK=1; break; fi
     sleep 2
@@ -253,7 +317,7 @@ fi
 printf '\n%s────────────────────────────────────────────%s\n' "$B" "$N"
 if [ "$MODE" = installazione ]; then DONE='installazione completata'; else DONE='aggiornamento completato'; fi
 printf '%sQR Targhe %s: %s%s\n\n' "$B" "${VERSION:-}" "$DONE" "$N"
-printf '  App:        %s\n' "$URL"
+printf '  App:        %s\n' "${URL:-(indirizzo non ancora disponibile)}"
 printf '  Gestione:   %s#admin\n' "$URL"
 if [ -n "$NEW_TOKEN" ]; then
   printf '  Chiave di gestione: %s%s%s\n' "$B" "$NEW_TOKEN" "$N"
@@ -267,6 +331,11 @@ if [ "$MODE" = installazione ]; then
   if [ -f "$DIR/dati/db.json" ]; then printf 'poi la password amministratore dell'"'"'archivio.\n'
   else printf 'crea l'"'"'archivio (o caricane uno esistente).\n'
   fi
+fi
+if [ "$IN_PROVA" = 1 ]; then
+  printf '\n%s! Modalità prova:%s l'"'"'indirizzo cambia a ogni riavvio del tunnel o del NAS, quindi non stampare etichette.\n' "$Y" "$N"
+  printf '  Indirizzo attuale:  sudo %s logs tunnel | grep trycloudflare   (dalla cartella %s)\n' "${COMPOSE[*]}" "$DIR"
+  printf '  Per passare al tuo dominio: sudo bash %s/install.sh --url qr.tuodominio.it --tunnel-token "comando di Cloudflare"\n\n' "$DIR"
 fi
 printf 'Per aggiornare in futuro: sudo bash %s/install.sh\n' "$DIR"
 printf 'Messaggi dell'"'"'app:     sudo %s logs app   (dalla cartella %s)\n' "${COMPOSE[*]}" "$DIR"

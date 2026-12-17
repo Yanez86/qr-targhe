@@ -7,13 +7,13 @@ name: qr-targhe
 services:
   app:
     build: .
-    image: qr-targhe:2.0.0
+    image: qr-targhe:2.1.0
     restart: unless-stopped
     # utente e gruppo proprietari della cartella ./dati sul NAS
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
       ADMIN_TOKEN: ${ADMIN_TOKEN:?Imposta ADMIN_TOKEN nel file .env}
-      PUBLIC_URL: ${PUBLIC_URL:?Imposta PUBLIC_URL nel file .env}
+      PUBLIC_URL: ${PUBLIC_URL?Imposta PUBLIC_URL nel file .env}
       LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-365}
     volumes:
       - ./dati:/data

@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.1.0 — 2026-12-17
+- Prova senza dominio, con un indirizzo temporaneo di Cloudflare.
+
 ## 2.0.0 — 2026-12-17
 - Installazione su NAS con Docker e tunnel Cloudflare, anche con uno script automatico.
 - Storico degli accessi: data e ora, targa, codice e telefono.

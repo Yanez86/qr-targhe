@@ -28,7 +28,8 @@ Versione attuale e novità: [nas/CHANGELOG.md](nas/CHANGELOG.md).
 
 ### Cosa serve
 - Un NAS con **Docker e Docker Compose**: Synology (Container Manager), QNAP (Container Station), Unraid, un piccolo server Linux…
-- Un **dominio gestito da Cloudflare** (va bene il piano gratuito) per l'indirizzo pubblico, ad esempio `qr.tuodominio.it`.
+- Un **dominio il cui DNS è gestito da Cloudflare** (va bene il piano gratuito) per l'indirizzo pubblico, ad esempio `qr.tuodominio.it`. Il dominio può restare registrato altrove (es. Spaceship): basta impostare presso il registrar i due nameserver indicati da Cloudflare. Con il piano gratuito non si può affidare a Cloudflare un solo sottodominio. Se il dominio serve già per email o sito, valuta un secondo dominio dedicato all'app.
+- **Solo per provare** non serve nessun dominio: vedi [Prova senza dominio](#prova-senza-dominio).
 
 ### 1. Crea il tunnel Cloudflare
 1. In Cloudflare apri **Zero Trust → Networks → Tunnels** e crea un tunnel di tipo **Cloudflared**.
@@ -38,6 +39,21 @@ Versione attuale e novità: [nas/CHANGELOG.md](nas/CHANGELOG.md).
    - *Service*: tipo **HTTP**, URL **`app:8080`**.
 
 Le voci del pannello di Cloudflare possono cambiare leggermente nel tempo.
+
+### Prova senza dominio
+Lo script può usare un **tunnel temporaneo di Cloudflare**: non servono dominio né account, e l'app riceve un indirizzo https casuale del tipo `https://parole-a-caso.trycloudflare.com`. Alla domanda iniziale rispondi **p** (oppure usa `sudo bash install.sh --prova`) e salta il punto 1.
+
+L'indirizzo **cambia a ogni riavvio** del tunnel o del NAS: va bene per provare l'app, ma **non stampare etichette** in questa modalità. Lo script mostra l'indirizzo alla fine; per rivederlo, dalla cartella di installazione:
+
+```bash
+sudo docker compose logs tunnel | grep trycloudflare
+```
+
+Quando avrai il dominio su Cloudflare (punto 1), passa alla configurazione definitiva: chiave di gestione e dati restano gli stessi.
+
+```bash
+sudo bash install.sh --url qr.tuodominio.it --tunnel-token "comando copiato da Cloudflare"
+```
 
 ### 2. Installazione automatica (consigliata)
 Collegati al NAS via SSH e lancia lo script, che chiede indirizzo pubblico e token del tunnel e fa tutto il resto: genera la chiave di gestione, prepara la cartella dei dati, può importare l'archivio dalla versione GitHub, costruisce e avvia i container e verifica che funzionino.

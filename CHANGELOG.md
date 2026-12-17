@@ -2,6 +2,11 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.0.0 — 2026-12-17
+- Installazione su NAS con Docker e tunnel Cloudflare.
+- Storico degli accessi: data e ora, targa, codice e telefono.
+- Il PIN si legge solo online, così ogni accesso viene registrato.
+
 ## 1.6.0 — 2026-12-17
 - Grafica con i colori aziendali e carattere Inter.
 - iPhone: la pagina non scorre più di lato.

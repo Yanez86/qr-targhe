@@ -1,0 +1,3 @@
+# configurazione e dati del NAS: mai nel repository
+.env
+dati/

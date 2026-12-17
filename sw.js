@@ -6,7 +6,7 @@
  * A ogni rilascio (vedi CLAUDE.md): ASSET_V = nuova versione, uguale ai ?v= di
  * app.js e style.css in index.html, così una pagina nuova non usa mai il codice vecchio. */
 
-const ASSET_V = '1.6.0'; // = versione dell'app, come in index.html
+const ASSET_V = '2.0.0'; // = versione dell'app, come in index.html
 const CACHE = `qr-targhe-v${ASSET_V}`;
 const SHELL = [
   './',
@@ -43,12 +43,11 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // API GitHub: mai in cache
+  if (url.origin !== self.location.origin) return;
+  // le chiamate al server (lettura PIN, archivio, storico) non passano mai dalla cache
+  if (url.pathname.startsWith(new URL('api/', self.registration.scope).pathname)) return;
 
-  if (url.pathname.endsWith('/data/db.json')) {
-    // archivio: sempre dalla rete, copia di riserva per l'uso offline
-    event.respondWith(networkFirst(() => fetch(req), url.origin + url.pathname));
-  } else if (req.mode === 'navigate') {
+  if (req.mode === 'navigate') {
     const fresh = () => fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
       .then((res) => (res.redirected ? fetch(req) : res));
     event.respondWith(networkFirst(fresh, new URL('index.html', self.registration.scope).href, 4000));

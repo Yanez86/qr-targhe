@@ -1,0 +1,9 @@
+.git
+.env
+dati
+data
+*.md
+!CHANGELOG.md
+.nojekyll
+docker-compose.yml
+.env.example

@@ -1,141 +1,208 @@
 # QR Targhe
 
-App web installabile sul telefono (PWA) che funziona **solo con GitHub**, senza server né servizi esterni:
+App web installabile sul telefono (PWA) per gestire **targa, codice carta e PIN**:
 
-1. inserisci in un archivio semplice **targa, codice carta e PIN**;
+1. in **Gestione** inserisci le targhe con codice carta e PIN;
 2. per ogni targa l'app crea un **QR code univoco** da stampare;
-3. chi **fotografa il QR** con il telefono vede **codice carta e PIN** di quella targa.
+3. chi **fotografa il QR** vede codice carta e PIN, dopo aver inserito un **codice di accesso**;
+4. ogni lettura viene registrata nello **storico degli accessi**: data e ora, targa, codice usato, telefono.
 
-Il sito è servito da **GitHub Pages** e l'archivio è il file `data/db.json` del repository, **sempre cifrato**.
+Gira su un **NAS con Docker Compose** ed è raggiungibile da fuori con un **tunnel Cloudflare**, senza aprire porte sul router.
 
 Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## Messa in funzione (una volta sola)
+## Come funziona
 
-### 1. Attiva GitHub Pages
-Nel repository: **Settings → Pages → Build and deployment**
-- *Source*: **Deploy from a branch**
-- *Branch*: **main**, cartella **/ (root)** → **Save**
+- **Sul NAS** un piccolo server (Node.js, senza librerie esterne) pubblica l'app, conserva l'archivio e lo storico degli accessi nella cartella `dati`.
+- **L'archivio è cifrato**: l'elenco completo si apre solo con la password amministratore, che il server non conosce.
+- **Lettura di un QR**: il telefono manda al server il codice contenuto nel QR e il codice di accesso. Il server controlla il codice, **registra l'accesso** e solo dopo restituisce targa, codice carta e PIN. Se la registrazione non riesce, il PIN non viene mostrato.
+- **Cloudflare** porta il traffico https fino al NAS: l'indirizzo pubblico (es. `https://qr.tuodominio.it/`) è quello stampato nei QR.
 
-Dopo un minuto circa l'app è online su **https://yanez86.github.io/qr-targhe/**.
+---
 
-### 2. Crea un token GitHub per la gestione
-Serve solo sui dispositivi che aggiungono o modificano le targhe.
+## Installazione sul NAS
 
-1. Apri <https://github.com/settings/personal-access-tokens/new> (token *Fine-grained*).
-2. *Repository access*: **Only select repositories** → `qr-targhe`.
-3. *Permissions → Repository permissions → Contents*: **Read and write**.
-4. Scegli una scadenza e genera il token (`github_pat_…`). Copialo subito.
+### Cosa serve
+- Un NAS con **Docker e Docker Compose**: Synology (Container Manager), QNAP (Container Station), Unraid, un piccolo server Linux…
+- Un **dominio gestito da Cloudflare** (va bene il piano gratuito) per l'indirizzo pubblico, ad esempio `qr.tuodominio.it`.
 
-Il token resta salvato **solo nel browser** del dispositivo su cui lo inserisci e non finisce mai nel repository.
+### 1. Crea il tunnel Cloudflare
+1. In Cloudflare apri **Zero Trust → Networks → Tunnels** e crea un tunnel di tipo **Cloudflared**.
+2. Dagli un nome (es. `qr-targhe`). Cloudflare mostra un comando di installazione: copia **solo il token**, la lunga sequenza dopo `--token`. Il programma non va installato: ci pensa Docker.
+3. Nella scheda **Public Hostname** aggiungi:
+   - *Subdomain*: `qr`, *Domain*: il tuo dominio;
+   - *Service*: tipo **HTTP**, URL **`app:8080`**.
 
-### 3. Crea l'archivio
-1. Apri **https://yanez86.github.io/qr-targhe/#admin** → incolla il token → **Collega**.
-   La voce **Gestione** compare nel menu solo sui dispositivi già collegati con un token: chi scansiona i QR vede solo la lettura del PIN. Salva l'indirizzo `…/#admin` nei preferiti per collegare altri dispositivi.
-2. Scegli la **password amministratore** (minimo 8 caratteri).
-   **Conservala bene: se la perdi l'elenco non si può più aprire.**
-3. Facoltativo: abilita dei **codici di accesso per chi scansiona** (vedi sotto).
+Le voci del pannello di Cloudflare possono cambiare leggermente nel tempo.
+
+### 2. Copia i file sul NAS
+Scarica il progetto ([ZIP del branch](https://github.com/Yanez86/qr-targhe/archive/refs/heads/claude/serene-rubin-mfspaz.zip)) e copialo in una cartella del NAS, ad esempio `/volume1/docker/qr-targhe`. In alternativa usa `git clone`.
+
+### 3. Configura
+Nella cartella del progetto:
+
+```bash
+cp .env.example .env
+```
+
+Apri `.env` e compila:
+
+| Voce | Cosa scrivere |
+|---|---|
+| `ADMIN_TOKEN` | la **chiave di gestione**, almeno 20 caratteri casuali (es. il risultato di `openssl rand -base64 32`) |
+| `PUBLIC_URL` | l'indirizzo pubblico, con `https://` e `/` finale: è quello che finisce nei QR, **sceglilo una volta e non cambiarlo** |
+| `CLOUDFLARE_TUNNEL_TOKEN` | il token del tunnel copiato al punto 1 |
+| `LOG_RETENTION_DAYS` | per quanti giorni conservare lo storico degli accessi (predefinito 365) |
+| `PUID`, `PGID` | utente e gruppo proprietari della cartella `dati` (il comando `id` sul NAS li mostra) |
+
+Crea la cartella dei dati e assegnala a quell'utente (al posto di `1000:1000` metti i tuoi `PUID:PGID`):
+
+```bash
+mkdir dati
+```
+
+```bash
+sudo chown 1000:1000 dati
+```
+
+### 4. Avvia
+
+```bash
+docker compose up -d --build
+```
+
+Controlla che i due servizi siano attivi (`app` deve risultare *healthy*):
+
+```bash
+docker compose ps
+```
+
+Se qualcosa non va, i messaggi del server spiegano il motivo:
+
+```bash
+docker compose logs app
+```
+
+Se Docker Hub rifiuta lo scaricamento dell'immagine di base per «troppe richieste», usa la stessa immagine ufficiale da un altro indirizzo, poi riavvia:
+
+```bash
+docker compose build --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:22-alpine
+```
+
+### 5. Primo accesso
+Apri **`https://qr.tuodominio.it/#admin`** e inserisci la chiave di gestione. Usa sempre l'indirizzo https, anche in ufficio: senza https la gestione non funziona. Poi:
+- **crea un archivio nuovo**, scegliendo la password amministratore, oppure
+- **carica un archivio esistente** (vedi sotto).
+
+La voce **Gestione** compare nel menu solo sui dispositivi collegati con la chiave: chi scansiona i QR vede solo la lettura del PIN.
+
+---
+
+## Passare dalla versione su GitHub
+
+L'archivio della versione 1.x funziona così com'è: stesse password, stessi codici di accesso, **stessi QR**.
+
+1. Scarica il file attuale: <https://raw.githubusercontent.com/Yanez86/qr-targhe/main/data/db.json> (salva la pagina come `db.json`).
+2. Nella Gestione del NAS scegli **Carica un archivio esistente**, seleziona il file e inserisci la password amministratore di sempre.
+3. **Etichette già stampate**: contengono l'indirizzo `yanez86.github.io/qr-targhe/`. Quando il NAS è pronto, sul sito GitHub va messa una pagina che rimanda al nuovo indirizzo mantenendo il codice del QR: così le etichette continuano a funzionare. In alternativa ristampale dalla Gestione del NAS.
+4. Fino ad allora la versione su GitHub resta attiva: evita di modificare l'archivio in entrambi i posti.
 
 ---
 
 ## Uso quotidiano
 
-### Aggiungere targhe
-- **+ Aggiungi**: targa, codice carta (facoltativo), PIN (o «Genera» per un PIN casuale a 4 cifre), nota facoltativa.
-- **Importa**: incolla più righe `TARGA;CODICE CARTA;PIN;NOTA`, oppure solo `TARGA;PIN` (vanno bene anche virgola o tabulazione, quindi puoi copiare da Excel). Se la prima riga è un'intestazione (*Targa, Codice carta, PIN, Nota*) l'ordine delle colonne è libero: così si reimporta anche il CSV esportato.
-- Su schermo largo l'elenco è una tabella **Targa · Codice carta · PIN · Nota**; la ricerca trova anche il codice carta, scritto con o senza spazi.
-
-Ogni modifica viene salvata su GitHub come commit. Il sito pubblico si ripubblica in 1–2 minuti, ma **i QR nuovi funzionano subito**: se una voce non c'è ancora sul sito, l'app la cerca direttamente nel repository tramite l'API pubblica di GitHub.
+### Targhe
+- **+ Aggiungi**: targa, codice carta (facoltativo), PIN (o «Genera»), nota facoltativa.
+- **Importa**: righe `TARGA;CODICE CARTA;PIN;NOTA`, oppure solo `TARGA;PIN`; con una riga di intestazione (*Targa, Codice carta, PIN, Nota*) le colonne possono essere in qualsiasi ordine.
+- **Modifica** cambia codice carta o PIN: il QR già stampato resta valido. **Rigenera QR** invalida l'etichetta vecchia (es. persa). **Elimina** rimuove la targa.
 
 ### Stampare i QR
-- Dal pulsante **QR** di una targa: stampa, scarica il PNG o condividilo.
-- **Stampa QR**: stampa le targhe selezionate (o tutte) su un foglio A4 di etichette, in 4 dimensioni (25–70 mm), con la targa sotto il QR e le linee di taglio. Dalla finestra di stampa puoi anche scegliere «Salva come PDF».
+Dal pulsante **QR** di una targa (stampa, PNG, condivisione) oppure con **Stampa QR** per le targhe selezionate o tutte: foglio A4 di etichette in 4 dimensioni, con la targa sotto il QR.
 
 ### Leggere un PIN
-- Con la **fotocamera del telefono** inquadra il QR e apri il link: compaiono targa, **codice carta** e **PIN**, ognuno con il suo pulsante «Copia».
-- Oppure dall'app: **Scansiona** (scanner dal vivo) o **Fotografa il QR**.
-- L'app si può installare: su Android con «Installa l'app» o dal menu di Chrome, su iPhone con Safari → Condividi → **Aggiungi alla schermata Home**.
-- Dopo la prima apertura funziona anche **offline**, con l'ultima copia scaricata dell'archivio.
+- Con la **fotocamera del telefono** inquadra il QR e apri il link, oppure usa **Scansiona** / **Fotografa il QR** dall'app.
+- Se sono attivi i codici di accesso, il codice viene chiesto **a ogni lettura**.
+- **Serve la connessione**: ogni lettura passa dal server per essere registrata.
+- Dopo 10 tentativi falliti in 15 minuti (codici errati o QR inesistenti) le letture da quella rete vengono sospese per qualche minuto.
 
-### Cambiare un PIN, rigenerare o eliminare
-- **Modifica** cambia codice carta o PIN: **il QR già stampato resta valido**.
-- **Rigenera QR** (nella finestra del QR) rende inutilizzabile l'etichetta vecchia, ad esempio se è stata persa. Va stampata quella nuova. **Non serve per creare il QR**: il QR nasce già quando aggiungi la targa.
-- **Elimina** rimuove la targa: il suo QR smette di funzionare.
+### Codici di accesso
+Impostazioni → **Codici di accesso → Gestisci codici**: uno per riga, con una nota dopo «;» (es. `MARIO2024;Mario Rossi`) per sapere a chi l'hai dato. Ogni codice apre tutti i QR. **Revoca** lo disattiva subito.
 
-### Impostazioni (icona accanto a «+ Aggiungi»)
-Cambio della password amministratore, **codici di accesso**, **backup CSV** in chiaro (colonne Targa, Codice carta, PIN, Nota, Link QR; i numeri lunghi sono scritti in modo che Excel non li alteri) ed **Esci** (cancella token e password da quel dispositivo).
+### Storico accessi
+Gestione → **Accessi**. Per ogni lettura:
+- **data e ora** (del server);
+- **targa**;
+- **esito**: PIN mostrato, codice errato o QR non valido;
+- **codice usato**, con la sua nota;
+- **telefono**: modello (quando il browser lo rende disponibile, come Chrome su Android), sistema, browser e un identificativo casuale del dispositivo. Numero di telefono e IMEI non sono accessibili a una pagina web;
+- **rete**: indirizzo IP e paese, forniti da Cloudflare.
 
-### Codici di accesso per chi scansiona
-Impostazioni → **Codici di accesso → Gestisci codici**:
-- incolla uno o più codici alfanumerici, uno per riga, con una nota facoltativa dopo «;» (es. `MARIO2024;Mario Rossi`), oppure usa **Genera codice**;
-- **ogni codice abilitato apre tutti i QR** e viene chiesto **a ogni lettura** (non resta memorizzato sul telefono). Maiuscole e minuscole sono indifferenti; spazi e trattini vengono ignorati;
-- **Revoca** toglie l'accesso a quel codice. Gli altri codici e i QR stampati continuano a funzionare;
-- senza codici abilitati chiunque scansioni un QR ne vede il PIN.
+Si può cercare, filtrare per esito ed **esportare in CSV**. Le letture vengono conservate per `LOG_RETENTION_DAYS` giorni.
+
+**Privacy:** lo storico registra chi legge i PIN e quando. Va comunicato a chi usa l'app, con l'informativa privacy (in Italia vale anche l'art. 4 dello Statuto dei lavoratori).
+
+### Impostazioni
+Indirizzo usato nei QR, cambio della chiave di gestione e della password amministratore, codici di accesso, **backup CSV** in chiaro, versione con le **Novità**, **Esci** (cancella chiave e password da quel dispositivo).
 
 ---
 
-## Sicurezza: cosa è pubblico e cosa no
+## Sicurezza
 
-Un repository usato con GitHub Pages gratuito è **pubblico**, quindi l'archivio è pensato per poter stare in vista:
-
-| Chi ha… | …può vedere |
+| Chi ha… | …può |
 |---|---|
-| solo il file `data/db.json` | **nulla**: solo dati cifrati, il numero di voci e di codici |
-| un'etichetta QR | codice carta e PIN **di quella targa** (se sono attivi i codici di accesso, serve anche uno dei codici) |
-| la password amministratore | l'elenco completo, ma per **modificarlo** serve anche il token GitHub |
+| solo l'indirizzo dell'app | usare lo scanner: senza un QR valido non ottiene nulla |
+| un'etichetta QR | con un codice di accesso valido, vedere codice carta e PIN **di quella targa**; ogni lettura è registrata |
+| la chiave di gestione | scaricare l'archivio cifrato, sostituirlo e leggere lo storico, ma **non** leggere le targhe senza la password amministratore |
+| chiave di gestione **e** password amministratore | gestire tutto |
 
-### Dove stanno i dati
-
-| Dove | Cosa | In chiaro? |
-|---|---|---|
-| Repository GitHub, `data/db.json` | l'archivio completo; ogni salvataggio è un commit | no, sempre cifrato |
-| Browser del PC di gestione | token GitHub, chiave della password amministratore (se «Ricorda»), preferenze di stampa | sì, solo su quel dispositivo |
-| Telefoni che scansionano | copia dell'app e di `data/db.json` per l'uso offline | l'archivio resta cifrato; il codice di accesso non viene salvato |
-| Etichetta QR | indirizzo dell'app + segreto della voce dopo `#k=` (la parte dopo `#` non viene mai inviata al server) | — |
-
-Struttura di `data/db.json`:
-
-```
-{
-  "format": "qr-targhe", "v": 2,
-  "admin":   { salt, iter, iv, ct },     elenco completo per la gestione (targhe, carte, PIN, note,
-                                          segreti dei QR, codici di accesso), cifrato con la password amministratore
-  "op":      { salt, iter, wraps: [...] } chiave principale, cifrata una volta per ogni codice di accesso abilitato
-  "entries": { "<id>": { iv, ct }, ... } una voce per targa: targa + codice carta + PIN
-}
-```
-
-### Come vengono cifrati
-Tutta la crittografia avviene nel browser con la Web Crypto API; nulla passa in chiaro su GitHub.
-- ogni QR contiene un **codice segreto casuale a 128 bit**, da cui si ricavano l'indirizzo della voce e la chiave che cifra targa, codice carta e PIN (HKDF-SHA256 + AES-256-GCM). Senza il QR una voce non si può né trovare né leggere;
-- l'elenco completo per la gestione è cifrato con una chiave derivata dalla password amministratore (PBKDF2-SHA256, 600.000 iterazioni);
-- i **codici di accesso** sono facoltativi. Quando ce n'è almeno uno, la chiave di ogni voce dipende anche da una chiave principale casuale; il file contiene una copia di questa chiave cifrata con ciascun codice (PBKDF2-SHA256, 600.000 iterazioni), quindi qualsiasi codice abilitato la sblocca. Revocando un codice la chiave principale viene sostituita: chi lo usava perde l'accesso. Chi ha un'etichetta e il file pubblico potrebbe provare a indovinare un codice sul proprio computer, quindi usa codici di almeno 8 caratteri;
-- nei messaggi dei commit non compaiono targhe né PIN.
-
-Attenzione: la cronologia di git conserva le versioni precedenti del file, **anch'esse cifrate**. Se una password o un codice vengono compromessi, cambiali o revocali e considera di rigenerare i QR interessati.
+- **Archivio** (`dati/db.json`): cifrato con AES-256-GCM. Ogni voce si apre con il segreto del suo QR, più la chiave dei codici di accesso se attivi; l'elenco completo si apre con la password amministratore (PBKDF2-SHA256, 600.000 iterazioni).
+- **Il server** decifra una sola voce, in memoria, al momento della lettura; non salva mai PIN o codici in chiaro. Nello storico il codice usato è un'impronta che solo la Gestione ricollega al codice.
+- **Il file non è più pubblico** come su GitHub: password e codici si possono provare solo dal sito, e i tentativi sono limitati. Anche la chiave di gestione si blocca dopo 10 errori in 15 minuti.
+- **Rete**: nessuna porta aperta sul NAS; il traffico arriva cifrato attraverso Cloudflare. Per proteggere ancora di più la gestione si può aggiungere **Cloudflare Access** (accesso con email) sui percorsi `/api/db` e `/api/log`, lasciando liberi gli altri.
+- **Chiave di gestione** (`.env`) e **password amministratore**: conservale in un posto sicuro. Senza password amministratore l'archivio non si recupera.
 
 ---
+
+## Dati e backup
+
+Tutto è nella cartella `dati` del NAS:
+
+| File | Contenuto |
+|---|---|
+| `db.json` | archivio cifrato |
+| `versioni/` | le ultime 200 versioni dell'archivio, una per salvataggio, per tornare indietro in caso di errore |
+| `accessi.jsonl` | storico degli accessi, una riga per lettura |
+
+Includi la cartella `dati` nei backup del NAS (es. Hyper Backup). Per ripristinare una versione precedente, a server fermo copia il file scelto da `versioni/` al posto di `db.json`.
+
+## Aggiornare l'app
+
+Sostituisci i file del progetto con quelli nuovi, lasciando `.env` e `dati`, poi:
+
+```bash
+docker compose up -d --build
+```
 
 ## Struttura del progetto
 
 ```
-index.html            interfaccia (lettura PIN, scanner, gestione)
-app.js                logica: crittografia, API GitHub, QR, stampa
-style.css             grafica (anche per la stampa delle etichette)
-sw.js                 service worker (installazione e uso offline)
+server/server.mjs     server: file dell'app, archivio, lettura dei PIN, storico
+Dockerfile            immagine Docker (Node.js 22 Alpine)
+docker-compose.yml    app + tunnel Cloudflare
+.env.example          modello della configurazione
+index.html, app.js    app web (lettura, scanner, gestione, storico)
+style.css             grafica, anche per la stampa delle etichette
+sw.js                 service worker (installazione sul telefono)
 manifest.webmanifest  dati per l'installazione come app
-icons/                icone
-fonts/                carattere Inter (licenza SIL OFL 1.1, vedi fonts/Inter.LICENSE)
-lib/                  librerie QR incluse nel repository (vedi lib/README.md)
-data/db.json          archivio cifrato, creato e aggiornato dall'app
+icons/, lib/, fonts/  icone, librerie QR (vedi lib/README.md), carattere Inter (licenza OFL)
 ```
 
-Non serve alcuna compilazione: sono file statici. Per provarla in locale:
+Prova senza Docker, sul proprio computer (serve Node.js 22):
 
 ```bash
-python3 -m http.server 8080
+ADMIN_TOKEN=una-chiave-di-prova-lunga-almeno-20 DATA_DIR=./dati PORT=8080 node server/server.mjs
 ```
 
-poi apri <http://localhost:8080/>. Fotocamera e cifratura funzionano solo su `https` o `localhost`. In locale l'archivio viene letto e scritto comunque sul repository GitHub collegato.
+Poi apri <http://localhost:8080/>: su `localhost` fotocamera e cifratura funzionano anche senza https.

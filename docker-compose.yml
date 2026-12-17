@@ -1,0 +1,33 @@
+# QR Targhe su NAS con tunnel Cloudflare.
+# Prima di avviare: copia .env.example in .env e compilalo (vedi README.md).
+#   docker compose up -d --build
+
+name: qr-targhe
+
+services:
+  app:
+    build: .
+    image: qr-targhe:2.0.0
+    restart: unless-stopped
+    # utente e gruppo proprietari della cartella ./dati sul NAS
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      ADMIN_TOKEN: ${ADMIN_TOKEN:?Imposta ADMIN_TOKEN nel file .env}
+      PUBLIC_URL: ${PUBLIC_URL:?Imposta PUBLIC_URL nel file .env}
+      LOG_RETENTION_DAYS: ${LOG_RETENTION_DAYS:-365}
+    volumes:
+      - ./dati:/data
+    # Il tunnel raggiunge l'app dalla rete interna di Docker: nessuna porta va aperta sul NAS.
+    # Solo per una prova in rete locale si può togliere il commento (senza https la gestione non funziona):
+    # ports:
+    #   - "8080:8080"
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?Imposta CLOUDFLARE_TUNNEL_TOKEN nel file .env}
+    depends_on:
+      app:
+        condition: service_healthy

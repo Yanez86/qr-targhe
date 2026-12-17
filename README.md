@@ -127,15 +127,9 @@ docker compose build --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:2
 ### 3. Primo accesso
 Apri **`https://qr.tuodominio.it/#admin`** e inserisci la chiave di gestione. Usa sempre l'indirizzo https, anche in ufficio: senza https la gestione non funziona. Poi:
 - **crea un archivio nuovo**, scegliendo la password amministratore, oppure
-- **carica un archivio esistente** (vedi sotto).
+- **carica un archivio esistente** (un file `db.json`, ad esempio da un backup).
 
 La voce **Gestione** compare nel menu solo sui dispositivi collegati con la chiave: chi scansiona i QR vede solo la lettura del PIN.
-
----
-
-## Archivio della vecchia versione su GitHub
-
-Fino alla 1.6 l'app funzionava su GitHub Pages. Quella versione non è più in uso; il suo ultimo archivio cifrato si può ancora scaricare dalla cronologia del repository ([db.json](https://raw.githubusercontent.com/Yanez86/qr-targhe/85fe3e3d360e88c4c509f2a8b6e49d9fba9ff656/data/db.json)) e caricare dalla Gestione con **Carica un archivio esistente**: password, codici di accesso e QR restano validi.
 
 ---
 

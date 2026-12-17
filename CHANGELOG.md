@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.5.5 — 2026-12-17
+- Dopo la lettura il codice del QR non resta più nell'indirizzo della pagina.
+
 ## 2.5.4 — 2026-12-17
 - Corretto: sullo schermo del computer le colonne dello storico accessi si sovrapponevano.
 

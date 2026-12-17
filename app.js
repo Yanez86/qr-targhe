@@ -445,13 +445,38 @@ function showView(name) {
   window.scrollTo(0, 0);
 }
 
+/*
+ * Segreto del QR in lettura: resta solo in memoria. L'indirizzo della pagina diventa «#lettura»,
+ * così il segreto non rimane nella barra degli indirizzi, nei pulsanti avanti/indietro,
+ * nelle schede riaperte o sincronizzate e nei link condivisi.
+ */
+const READ_HASH = 'lettura';
+let readingK = null;
+
+/** Apre la lettura di un QR senza mettere il suo segreto nell'indirizzo. */
+function openReading(k) {
+  readingK = k;
+  if (location.hash === `#${READ_HASH}`) route();
+  else location.hash = READ_HASH;
+}
+
 function route() {
   stopScan();
   ++lookupSeq; // una lettura in corso non deve più riprendersi la schermata
   for (const d of $$('dialog[open]')) d.close();
   const hash = location.hash.slice(1);
   const k = new URLSearchParams(hash).get('k');
-  if (k) return showResult(k);
+  if (k) {
+    // QR aperto dalla fotocamera del telefono: il segreto passa in memoria e sparisce dall'indirizzo
+    readingK = k;
+    history.replaceState(history.state, '', `${location.pathname}${location.search}#${READ_HASH}`);
+    return showResult(k);
+  }
+  if (hash === READ_HASH) {
+    if (readingK) return showResult(readingK);
+    return showResultError('Scansiona di nuovo il QR', "Per sicurezza il codice del QR non resta nell'indirizzo della pagina: inquadra di nuovo il QR per vedere il PIN.", { retry: false });
+  }
+  readingK = null;
   if (hash === 'scan') return showScan();
   if (hash === 'admin') return showAdmin();
   showHome();
@@ -469,10 +494,11 @@ function setResult(state) {
   for (const el of $$('#view-result [data-state]')) el.hidden = el.dataset.state !== state;
 }
 
-function showResultError(title, message) {
+function showResultError(title, message, { retry = true } = {}) {
   showView('result');
   $('#res-err-title').textContent = title;
   $('#res-err-msg').textContent = message;
+  $('#btn-result-retry').hidden = !retry;
   setResult('error');
 }
 
@@ -719,8 +745,7 @@ function onScanned(text) {
     showResultError('QR non riconosciuto', `Questo QR non appartiene a questa app.\nContenuto: ${text.slice(0, 120)}`);
     return;
   }
-  if (location.hash === `#k=${k}`) route();
-  else location.hash = `k=${k}`;
+  openReading(k);
 }
 
 /* ============================== QR code ============================== */
@@ -1084,7 +1109,7 @@ async function showQr(id) {
     const file = new File([await qrPngBlob(item)], `QR_${item.plate}.png`, { type: 'image/png' });
     try { await navigator.share({ files: [file], title: `QR ${item.plate}` }); } catch { /* annullato */ }
   };
-  act('test').onclick = () => { dlg.close(); location.hash = `k=${item.s}`; };
+  act('test').onclick = () => { dlg.close(); openReading(item.s); };
   act('regen').onclick = () => { dlg.close(); actRegen(id); };
   if (!dlg.open) dlg.showModal();
 }

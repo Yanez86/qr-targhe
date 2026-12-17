@@ -147,6 +147,7 @@ Dal pulsante **QR** di una targa (stampa, PNG, condivisione) oppure con **Stampa
 - Con la **fotocamera del telefono** inquadra il QR e apri il link, oppure usa **Scansiona** / **Fotografa il QR** dall'app.
 - Se sono attivi i codici di accesso, il codice viene chiesto **a ogni lettura**.
 - **Serve la connessione**: ogni lettura passa dal server per essere registrata.
+- Appena aperta la pagina, il codice del QR sparisce dall'indirizzo (diventa `…/#lettura`): non resta nella barra degli indirizzi, nei pulsanti avanti/indietro né nei link condivisi. Ricaricando la pagina bisogna quindi inquadrare di nuovo il QR. La cronologia del browser può comunque aver registrato l'indirizzo completo quando il QR è stato aperto dalla fotocamera.
 - Dopo 10 tentativi falliti in 15 minuti (codici errati o QR inesistenti) le letture da quella rete vengono sospese per qualche minuto. Dopo 20 codici errati sullo stesso QR, da qualsiasi rete, si blocca per qualche minuto quel QR.
 
 ### Codici di accesso

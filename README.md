@@ -37,10 +37,25 @@ Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
 
 Le voci del pannello di Cloudflare possono cambiare leggermente nel tempo.
 
-### 2. Copia i file sul NAS
+### 2. Installazione automatica (consigliata)
+Collegati al NAS via SSH e lancia lo script, che chiede indirizzo pubblico e token del tunnel e fa tutto il resto: genera la chiave di gestione, prepara la cartella dei dati, può importare l'archivio dalla versione GitHub, costruisce e avvia i container e verifica che funzionino.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/claude/serene-rubin-mfspaz/install.sh -o install.sh
+```
+
+```bash
+sudo bash install.sh
+```
+
+Alla fine mostra l'indirizzo della Gestione e la **chiave di gestione**: salvala in un posto sicuro. Per **aggiornare** l'app in futuro rilancia lo script dalla cartella di installazione (`sudo bash install.sh`): configurazione e dati non vengono toccati. Le opzioni per usarlo senza domande sono elencate con `bash install.sh --help`.
+
+Se preferisci fare a mano, segui i punti seguenti.
+
+### 2a. Copia i file sul NAS
 Scarica il progetto ([ZIP del branch](https://github.com/Yanez86/qr-targhe/archive/refs/heads/claude/serene-rubin-mfspaz.zip)) e copialo in una cartella del NAS, ad esempio `/volume1/docker/qr-targhe`. In alternativa usa `git clone`.
 
-### 3. Configura
+### 2b. Configura
 Nella cartella del progetto:
 
 ```bash
@@ -67,7 +82,7 @@ mkdir dati
 sudo chown 1000:1000 dati
 ```
 
-### 4. Avvia
+### 2c. Avvia
 
 ```bash
 docker compose up -d --build
@@ -91,7 +106,7 @@ Se Docker Hub rifiuta lo scaricamento dell'immagine di base per «troppe richies
 docker compose build --build-arg NODE_IMAGE=public.ecr.aws/docker/library/node:22-alpine
 ```
 
-### 5. Primo accesso
+### 3. Primo accesso
 Apri **`https://qr.tuodominio.it/#admin`** e inserisci la chiave di gestione. Usa sempre l'indirizzo https, anche in ufficio: senza https la gestione non funziona. Poi:
 - **crea un archivio nuovo**, scegliendo la password amministratore, oppure
 - **carica un archivio esistente** (vedi sotto).

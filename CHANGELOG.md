@@ -3,7 +3,7 @@
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
 ## 2.0.0 — 2026-12-17
-- Installazione su NAS con Docker e tunnel Cloudflare.
+- Installazione su NAS con Docker e tunnel Cloudflare, anche con uno script automatico.
 - Storico degli accessi: data e ora, targa, codice e telefono.
 - Il PIN si legge solo online, così ogni accesso viene registrato.
 

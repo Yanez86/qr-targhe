@@ -147,10 +147,10 @@ Dal pulsante **QR** di una targa (stampa, PNG, condivisione) oppure con **Stampa
 - Con la **fotocamera del telefono** inquadra il QR e apri il link, oppure usa **Scansiona** / **Fotografa il QR** dall'app.
 - Se sono attivi i codici di accesso, il codice viene chiesto **a ogni lettura**.
 - **Serve la connessione**: ogni lettura passa dal server per essere registrata.
-- Dopo 10 tentativi falliti in 15 minuti (codici errati o QR inesistenti) le letture da quella rete vengono sospese per qualche minuto.
+- Dopo 10 tentativi falliti in 15 minuti (codici errati o QR inesistenti) le letture da quella rete vengono sospese per qualche minuto. Dopo 20 codici errati sullo stesso QR, da qualsiasi rete, si blocca per qualche minuto quel QR.
 
 ### Codici di accesso
-Impostazioni → **Codici di accesso → Gestisci codici**: uno per riga, con una nota dopo «;» (es. `MARIO2024;Mario Rossi`) per sapere a chi l'hai dato. Ogni codice apre tutti i QR. **Revoca** lo disattiva subito; revocando anche l'ultimo, nessuno può più leggere i PIN finché non ne aggiungi uno. Per rendere il PIN visibile a chiunque scansioni, senza codice, usa **Disattiva i codici**.
+Impostazioni → **Codici di accesso → Gestisci codici**: uno per riga, da 8 a 32 lettere o cifre, con una nota dopo «;» (es. `K7QM4XPA;Mario Rossi`) per sapere a chi l'hai dato. Meglio usare **Genera codice**: i codici inventati si indovinano più facilmente. Ogni codice apre tutti i QR. **Revoca** lo disattiva subito; revocando anche l'ultimo, nessuno può più leggere i PIN finché non ne aggiungi uno. Per rendere il PIN visibile a chiunque scansioni, senza codice, usa **Disattiva i codici**.
 
 ### Storico accessi
 Gestione → **Accessi**. Per ogni lettura:
@@ -161,7 +161,7 @@ Gestione → **Accessi**. Per ogni lettura:
 - **telefono**: modello (quando il browser lo rende disponibile, come Chrome su Android), sistema, browser e un identificativo casuale del dispositivo. Numero di telefono e IMEI non sono accessibili a una pagina web;
 - **rete**: indirizzo IP e paese, forniti da Cloudflare.
 
-Si può cercare, filtrare per esito ed **esportare in CSV**. Le letture vengono conservate per `LOG_RETENTION_DAYS` giorni.
+Si può cercare, filtrare per esito ed **esportare in CSV**. Le letture vengono conservate per `LOG_RETENTION_DAYS` giorni. Se lo storico supera 50 MB, i tentativi falliti vengono solo contati (una riga ogni 10 minuti), così non può riempire il disco; le letture riuscite si registrano sempre.
 
 **Privacy:** lo storico registra chi legge i PIN e quando. Va comunicato a chi usa l'app, con l'informativa privacy (in Italia vale anche l'art. 4 dello Statuto dei lavoratori).
 
@@ -181,7 +181,7 @@ Indirizzo usato nei QR, cambio della chiave di gestione e della password amminis
 
 - **Archivio** (`dati/db.json`): cifrato con AES-256-GCM. Ogni voce si apre con il segreto del suo QR, più la chiave dei codici di accesso se attivi; l'elenco completo si apre con la password amministratore (PBKDF2-SHA256, 600.000 iterazioni).
 - **Il server** decifra una sola voce, in memoria, al momento della lettura; non salva mai PIN o codici in chiaro. Nello storico il codice usato è un'impronta che solo la Gestione ricollega al codice.
-- **Il file non è pubblico**: password e codici si possono provare solo dal sito, e i tentativi sono limitati. Anche la chiave di gestione si blocca dopo 10 errori in 15 minuti.
+- **Il file non è pubblico**: password e codici si possono provare solo dal sito, e i tentativi sono limitati. Anche la chiave di gestione si blocca dopo 10 errori in 15 minuti. L'IP fornito da Cloudflare vale solo per le richieste che arrivano dal tunnel (il servizio `tunnel`, o quello indicato in `TUNNEL_HOST`): chi raggiunge direttamente la porta dell'app non può falsificarlo.
 - **Rete**: nessuna porta aperta sul NAS; il traffico arriva cifrato attraverso Cloudflare. Per proteggere ancora di più la gestione si può aggiungere **Cloudflare Access** (accesso con email) sui percorsi `/api/db` e `/api/log`, lasciando liberi gli altri.
 - **Chiave di gestione** (`.env`) e **password amministratore**: conservale in un posto sicuro. Senza password amministratore l'archivio non si recupera.
 

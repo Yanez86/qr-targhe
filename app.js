@@ -79,7 +79,7 @@ const newId = () => b64url(rand(6));
 const buzz = (ms) => { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
 /** Codici di accesso: maiuscole/minuscole indifferenti, spazi e trattini ignorati. */
 const normCode = (s) => String(s ?? '').toUpperCase().replace(/[\s\-._]+/g, '');
-const CODE_RE = /^[A-Z0-9]{4,32}$/;
+const CODE_RE = /^[A-Z0-9]{8,32}$/;
 const randomCode = (len = 8) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // senza 0/O e 1/I
   return [...crypto.getRandomValues(new Uint8Array(len))].map((n) => alphabet[n % 32]).join('');
@@ -532,6 +532,7 @@ function lookupError(e) {
   if (code === 'no_db') return new UserError('Archivio non disponibile', "L'archivio delle targhe non è ancora stato creato.");
   if (code === 'old_format') return new UserError('Archivio da aggiornare', "L'amministratore deve aprire Gestione una volta per aggiornare l'archivio.");
   if (code === 'bad_qr') return new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
+  if (code === 'busy') return new UserError('Server occupato', 'Ci sono troppe richieste in questo momento: riprova tra qualche secondo.');
   return new UserError('Errore', e.message || String(e));
 }
 
@@ -1324,7 +1325,7 @@ function openCodes() {
     e.preventDefault();
     setFormError(form, '');
     const { rows, errors } = parseCodes(form.codes.value);
-    if (errors.length) return setFormError(form, `Codici non validi (servono da 4 a 32 lettere o cifre):\n${errors.slice(0, 5).join('\n')}`);
+    if (errors.length) return setFormError(form, `Codici non validi (servono da 8 a 32 lettere o cifre):\n${errors.slice(0, 5).join('\n')}`);
     if (!rows.length) return setFormError(form, 'Scrivi almeno un codice.');
     const list = rows.map((r) => r.code);
     const dup = list.find((c, i) => list.indexOf(c) !== i);
@@ -1430,6 +1431,11 @@ async function showLog() {
 
 function logRow(e) {
   const [label, kind] = LOG_RESULTS[e.r] || [e.r, 'warn'];
+  const when = new Date(e.t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  // riga riassuntiva del server quando lo storico è troppo grande per registrare ogni tentativo fallito
+  if (e.r === 'non_registrati') {
+    return { e, label: `${e.n || 0} non registrati`, kind, plate: '', code: '', note: '', phone: 'Tentativi falliti solo contati: storico pieno', deviceId: '', when, net: '' };
+  }
   const c = e.tag ? logState.codes.get(e.tag) : null;
   const d = e.dev || {};
   return {
@@ -1441,7 +1447,7 @@ function logRow(e) {
     note: c?.note || '',
     phone: [d.model, d.os, d.browser].filter(Boolean).join(' · ') || 'sconosciuto',
     deviceId: d.id || '',
-    when: new Date(e.t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+    when,
     net: [e.ip, e.cc].filter(Boolean).join(' · '),
   };
 }

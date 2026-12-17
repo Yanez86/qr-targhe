@@ -13,6 +13,8 @@
  */
 import http from 'node:http';
 import path from 'node:path';
+import dns from 'node:dns/promises';
+import { isIP, isIPv6 } from 'node:net';
 import { promises as fsp, createReadStream } from 'node:fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +30,9 @@ const PUBLIC_URL = env.PUBLIC_URL ? env.PUBLIC_URL.trim().replace(/\/*$/, '/') :
 const LOG_RETENTION_DAYS = Math.max(1, Number(env.LOG_RETENTION_DAYS || 365));
 const HISTORY_KEEP = Math.max(1, Number(env.HISTORY_KEEP || 200));
 const TRUST_CLOUDFLARE = env.TRUST_CLOUDFLARE !== '0';
+// l'IP indicato da Cloudflare (CF-Connecting-IP) vale solo per le richieste che arrivano da qui:
+// il servizio «tunnel» di docker-compose.yml, oppure nomi o IP separati da virgole
+const TUNNEL_HOSTS = String(env.TUNNEL_HOST ?? 'tunnel').split(',').map((s) => s.trim()).filter(Boolean);
 
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const LOG_FILE = path.join(DATA_DIR, 'accessi.jsonl');
@@ -136,7 +141,30 @@ function withLogLock(fn) {
   return run;
 }
 
-const appendLog = (entry) => withLogLock(() => fsp.appendFile(LOG_FILE, `${JSON.stringify(entry)}\n`));
+/*
+ * Tetto per i tentativi falliti: oltre questa dimensione dello storico non vengono più scritti
+ * uno per uno ma solo contati (una riga riassuntiva ogni 10 minuti), così chi prova QR o codici
+ * a caso non può riempire il disco del NAS. Le letture riuscite si registrano sempre.
+ */
+const LOG_FAIL_LIMIT = 50 * 1024 * 1024;
+const LOG_FAILURES = new Set(['non_trovato', 'codice_errato']);
+let logSize = 0;
+let logSkipped = 0;
+
+const appendLog = (entry) => withLogLock(async () => {
+  if (LOG_FAILURES.has(entry.r) && logSize >= LOG_FAIL_LIMIT) { logSkipped++; return; }
+  const line = `${JSON.stringify(entry)}\n`;
+  await fsp.appendFile(LOG_FILE, line);
+  logSize += Buffer.byteLength(line);
+});
+
+function flushSkipped() {
+  if (!logSkipped) return Promise.resolve();
+  const n = logSkipped;
+  logSkipped = 0;
+  console.warn(`Storico accessi oltre ${LOG_FAIL_LIMIT / 1048576} MB: ${n} tentativi falliti contati ma non registrati uno per uno.`);
+  return appendLog({ t: new Date().toISOString(), r: 'non_registrati', n });
+}
 
 async function readLog() {
   let text = '';
@@ -153,13 +181,15 @@ function pruneLog() {
   return withLogLock(async () => {
     const limit = Date.now() - LOG_RETENTION_DAYS * 86400000;
     let text;
-    try { text = await fsp.readFile(LOG_FILE, 'utf8'); } catch { return; }
+    try { text = await fsp.readFile(LOG_FILE, 'utf8'); } catch { logSize = 0; return; }
     const lines = text.split('\n').filter(Boolean);
     const keep = lines.filter((l) => { try { return Date.parse(JSON.parse(l).t) >= limit; } catch { return false; } });
-    if (keep.length === lines.length) return;
+    if (keep.length === lines.length) { logSize = Buffer.byteLength(text); return; }
+    const out = keep.length ? `${keep.join('\n')}\n` : '';
     const tmp = `${LOG_FILE}.tmp`;
-    await fsp.writeFile(tmp, keep.length ? `${keep.join('\n')}\n` : '');
+    await fsp.writeFile(tmp, out);
     await fsp.rename(tmp, LOG_FILE);
+    logSize = Buffer.byteLength(out);
     console.log(`Registro accessi: eliminate ${lines.length - keep.length} righe più vecchie di ${LOG_RETENTION_DAYS} giorni.`);
   });
 }
@@ -175,13 +205,46 @@ class Limiter {
     return e;
   }
   hit(key) { this.entry(key).count++; }
+  /** restituisce un tentativo contato in anticipo che poi è andato bene */
+  undo(key) { const e = this.map.get(key); if (e && e.count > 0) e.count--; }
   /** secondi di attesa se il limite è superato, altrimenti 0 */
   wait(key) { const e = this.entry(key); return e.count >= this.max ? Math.ceil((e.reset - Date.now()) / 1000) : 0; }
   sweep() { const now = Date.now(); for (const [k, e] of this.map) if (e.reset <= now) this.map.delete(k); }
 }
-const failures = new Limiter(10, 15 * 60000);  // codici errati / QR inesistenti
-const lookups = new Limiter(120, 60000);       // letture in generale
+const failures = new Limiter(10, 15 * 60000);   // codici errati / QR inesistenti, per rete
+const qrFailures = new Limiter(20, 15 * 60000); // codici errati sullo stesso QR, da qualsiasi rete
+const lookups = new Limiter(120, 60000);        // letture in generale
 const adminFailures = new Limiter(10, 15 * 60000);
+
+/** Chiave dei limiti: l'IPv4 così com'è; per l'IPv6 la rete /64, perché una sola connessione ne ha miliardi di indirizzi. */
+function netKey(ip) {
+  if (!isIPv6(ip)) return ip;
+  const [head, tail] = ip.split('%')[0].split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
+
+/*
+ * Verifiche dei codici (PBKDF2, pesanti): al massimo KDF_MAX alla volta, le altre in coda.
+ * Così una raffica di codici a caso non occupa tutto il NAS e il resto (pagine, storico) continua a funzionare.
+ */
+const KDF_MAX = 2;
+const KDF_QUEUE_MAX = 16;
+let kdfActive = 0;
+const kdfQueue = [];
+async function withKdfSlot(fn) {
+  if (kdfActive < KDF_MAX) kdfActive++;
+  else if (kdfQueue.length >= KDF_QUEUE_MAX) throw Object.assign(new Error('occupato'), { busy: true });
+  else await new Promise((resolve) => kdfQueue.push(resolve)); // il posto lo passa chi finisce
+  try {
+    return await fn();
+  } finally {
+    const next = kdfQueue.shift();
+    if (next) next(); else kdfActive--;
+  }
+}
 
 /* ------------------------------ HTTP ------------------------------ */
 
@@ -199,9 +262,44 @@ function sendJson(res, status, obj, headers = {}) {
   res.end(body);
 }
 
-function clientIp(req) {
-  const cf = TRUST_CLOUDFLARE && req.headers['cf-connecting-ip'];
-  return String(cf || req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+const tooMany = (res, wait) => sendJson(res, 429, { error: 'too_many', retryAfter: wait }, { 'Retry-After': String(wait) });
+
+/* indirizzi del tunnel, ricavati dai nomi in TUNNEL_HOSTS (cambiano quando il container riparte) */
+let tunnelIps = new Set();
+let tunnelCheckedAt = 0;
+let tunnelLookup = null;
+function refreshTunnel() {
+  tunnelLookup ??= (async () => {
+    const found = new Set();
+    for (const host of TUNNEL_HOSTS) {
+      if (isIP(host)) { found.add(host); continue; }
+      try {
+        for (const a of await dns.lookup(host, { all: true })) found.add(a.address.replace(/^::ffff:/, ''));
+      } catch { /* tunnel non avviato */ }
+    }
+    tunnelIps = found;
+    tunnelCheckedAt = Date.now();
+  })().finally(() => { tunnelLookup = null; });
+  return tunnelLookup;
+}
+
+let untrustedWarnedAt = 0;
+/**
+ * IP di chi fa la richiesta. Quello indicato da Cloudflare vale solo se la richiesta arriva dal tunnel:
+ * chi raggiunge direttamente la porta dell'app non può falsificarlo per aggirare i limiti.
+ */
+async function clientIp(req) {
+  const peer = String(req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  const cf = String(req.headers['cf-connecting-ip'] || '').trim().replace(/^::ffff:/, '');
+  if (!TRUST_CLOUDFLARE || !isIP(cf)) return peer;
+  // indirizzo sconosciuto: il tunnel può essere ripartito con un IP nuovo; noto: lo si riconferma ogni minuto
+  if (Date.now() - tunnelCheckedAt > (tunnelIps.has(peer) ? 60000 : 5000)) await refreshTunnel();
+  if (tunnelIps.has(peer)) return cf;
+  if (Date.now() - untrustedWarnedAt > 3600000) {
+    untrustedWarnedAt = Date.now();
+    console.warn(`Intestazione CF-Connecting-IP arrivata da ${peer}, che non è il tunnel (TUNNEL_HOST=${TUNNEL_HOSTS.join(',')}): ignorata.`);
+  }
+  return peer;
 }
 
 async function readBody(req, max) {
@@ -224,12 +322,12 @@ function isAdmin(req) {
 }
 
 /** Controlla la chiave di gestione; risponde da sé se manca o è errata. */
-function requireAdmin(req, res) {
-  const ip = clientIp(req);
-  const wait = adminFailures.wait(ip);
-  if (wait) { sendJson(res, 429, { error: 'too_many', retryAfter: wait }, { 'Retry-After': String(wait) }); return false; }
+async function requireAdmin(req, res) {
+  const who = netKey(await clientIp(req));
+  const wait = adminFailures.wait(who);
+  if (wait) { tooMany(res, wait); return false; }
   if (isAdmin(req)) return true;
-  adminFailures.hit(ip);
+  adminFailures.hit(who);
   sendJson(res, 401, { error: 'unauthorized' });
   return false;
 }
@@ -239,57 +337,82 @@ const clean = (v, n = 80) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\
 /* ------------------------------ API ------------------------------ */
 
 async function apiLookup(req, res) {
-  const ip = clientIp(req);
-  const wait = failures.wait(ip) || lookups.wait(ip);
-  if (wait) return sendJson(res, 429, { error: 'too_many', retryAfter: wait }, { 'Retry-After': String(wait) });
-  lookups.hit(ip);
+  const ip = await clientIp(req);
+  const who = netKey(ip);
+  const wait = failures.wait(who) || lookups.wait(who);
+  if (wait) return tooMany(res, wait);
+  lookups.hit(who);
+  // Ogni lettura conta subito come tentativo fallito e il conteggio viene restituito se va bene:
+  // così anche cento richieste mandate insieme si fermano al limite, prima che i primi errori siano verificati.
+  failures.hit(who);
+  let failed = false;
+  let qrHeld = null;
+  try {
+    let body;
+    try { body = JSON.parse(await readBody(req, 4096)); } catch { return sendJson(res, 400, { error: 'bad_request' }); }
+    if (!body || typeof body !== 'object') return sendJson(res, 400, { error: 'bad_request' });
+    const d = body.device && typeof body.device === 'object' ? body.device : {};
+    const device = { id: /^[A-Za-z0-9_-]{6,32}$/.test(d.id || '') ? d.id : '', model: clean(d.model), os: clean(d.os), browser: clean(d.browser) };
+    const base = () => ({ t: new Date().toISOString(), dev: device, ip, cc: clean(req.headers['cf-ipcountry'], 4), ua: clean(req.headers['user-agent'], 200) });
 
-  let body;
-  try { body = JSON.parse(await readBody(req, 4096)); } catch { return sendJson(res, 400, { error: 'bad_request' }); }
-  const d = body.device || {};
-  const device = { id: /^[A-Za-z0-9_-]{6,32}$/.test(d.id || '') ? d.id : '', model: clean(d.model), os: clean(d.os), browser: clean(d.browser) };
-  const base = () => ({ t: new Date().toISOString(), dev: device, ip, cc: clean(req.headers['cf-ipcountry'], 4), ua: clean(req.headers['user-agent'], 200) });
-
-  if (!db) return sendJson(res, 503, { error: 'no_db' });
-  const k = String(body.k || '');
-  if (!/^[A-Za-z0-9_-]{22}$/.test(k)) { failures.hit(ip); return sendJson(res, 400, { error: 'bad_qr' }); }
-  const secret = new Uint8Array(Buffer.from(k, 'base64url'));
-  const id = await lookupId(secret);
-  const box = Object.hasOwn(db.entries, id) ? db.entries[id] : null;
-  if (!box) {
-    failures.hit(ip);
-    await appendLog({ ...base(), r: 'non_trovato', id });
-    return sendJson(res, 404, { error: 'not_found' });
-  }
-
-  let master = null;
-  let tag = null;
-  const op = db.op;
-  if (op) {
-    if (!Array.isArray(op.wraps)) return sendJson(res, 409, { error: 'old_format' });
-    const code = normCode(body.code);
-    if (!code) return sendJson(res, 401, { error: 'code_required' });
-    const cacheKey = `${op.salt}|${code}`;
-    let key = codeKeys.get(cacheKey);
-    if (!key) key = await pbkdf2(code, fromB64(op.salt), op.iter);
-    for (const w of op.wraps) {
-      try { master = fromB64((await unseal(key, w, 'access')).k); break; } catch { /* non è questo */ }
+    if (!db) return sendJson(res, 503, { error: 'no_db' });
+    const k = String(body.k || '');
+    if (!/^[A-Za-z0-9_-]{22}$/.test(k)) { failed = true; return sendJson(res, 400, { error: 'bad_qr' }); }
+    const secret = new Uint8Array(Buffer.from(k, 'base64url'));
+    const id = await lookupId(secret);
+    const box = Object.hasOwn(db.entries, id) ? db.entries[id] : null;
+    if (!box) {
+      failed = true;
+      await appendLog({ ...base(), r: 'non_trovato', id });
+      return sendJson(res, 404, { error: 'not_found' });
     }
-    if (!master) {
-      failures.hit(ip);
-      await appendLog({ ...base(), r: 'codice_errato', id });
-      return sendJson(res, 403, { error: 'code_invalid' });
-    }
-    if (codeKeys.size > 200) codeKeys.clear();
-    codeKeys.set(cacheKey, key);
-    tag = await codeTag(key);
-  }
 
-  let data;
-  try { data = await unseal(await entryKey(secret, master), box, id); } catch { return sendJson(res, 500, { error: 'decrypt' }); }
-  // prima si registra, poi si consegna: senza registro niente PIN
-  await appendLog({ ...base(), r: 'ok', id, plate: clean(data.plate, 20), ...(tag ? { tag } : {}) });
-  return sendJson(res, 200, { plate: data.plate, card: data.card || '', pin: data.pin });
+    let master = null;
+    let tag = null;
+    const op = db.op;
+    if (op) {
+      if (!Array.isArray(op.wraps)) return sendJson(res, 409, { error: 'old_format' });
+      const code = normCode(body.code);
+      if (!code) return sendJson(res, 401, { error: 'code_required' });
+      const cacheKey = `${op.salt}|${code}`;
+      let key = codeKeys.get(cacheKey); // solo codici già verificati: niente limiti né attese
+      if (!key) {
+        // limite anche per singolo QR: chi ha un'etichetta non può provare codici da tante reti diverse
+        const qrWait = qrFailures.wait(id);
+        if (qrWait) return tooMany(res, qrWait);
+        qrFailures.hit(id);
+        qrHeld = id;
+        try {
+          key = await withKdfSlot(() => pbkdf2(code, fromB64(op.salt), op.iter));
+        } catch (e) {
+          if (e.busy) return sendJson(res, 503, { error: 'busy', retryAfter: 5 }, { 'Retry-After': '5' });
+          throw e;
+        }
+      }
+      for (const w of op.wraps) {
+        try { master = fromB64((await unseal(key, w, 'access')).k); break; } catch { /* non è questo */ }
+      }
+      if (!master) {
+        failed = true;
+        await appendLog({ ...base(), r: 'codice_errato', id });
+        return sendJson(res, 403, { error: 'code_invalid' });
+      }
+      if (codeKeys.size > 200) codeKeys.clear();
+      codeKeys.set(cacheKey, key);
+      tag = await codeTag(key);
+    }
+
+    let data;
+    try { data = await unseal(await entryKey(secret, master), box, id); } catch { return sendJson(res, 500, { error: 'decrypt' }); }
+    // prima si registra, poi si consegna: senza registro niente PIN
+    await appendLog({ ...base(), r: 'ok', id, plate: clean(data.plate, 20), ...(tag ? { tag } : {}) });
+    return sendJson(res, 200, { plate: data.plate, card: data.card || '', pin: data.pin });
+  } finally {
+    if (!failed) {
+      failures.undo(who);
+      if (qrHeld) qrFailures.undo(qrHeld);
+    }
+  }
 }
 
 async function api(req, res, url) {
@@ -302,14 +425,14 @@ async function api(req, res, url) {
       return apiLookup(req, res);
 
     case 'GET /api/db':
-      if (!requireAdmin(req, res)) return;
+      if (!(await requireAdmin(req, res))) return;
       if (!db) return sendJson(res, 404, { error: 'no_db' });
       // la versione viaggia anche in un'intestazione propria, che i proxy (Cloudflare) non modificano
       res.writeHead(200, { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ETag: dbEtag, 'X-Archivio-Versione': dbEtag });
       return res.end(dbText);
 
     case 'PUT /api/db': {
-      if (!requireAdmin(req, res)) return;
+      if (!(await requireAdmin(req, res))) return;
       let text;
       try { text = await readBody(req, MAX_DB_BYTES); } catch (e) { return sendJson(res, e.status || 400, { error: 'too_large' }); }
       let obj;
@@ -325,7 +448,7 @@ async function api(req, res, url) {
     }
 
     case 'GET /api/log': {
-      if (!requireAdmin(req, res)) return;
+      if (!(await requireAdmin(req, res))) return;
       const all = await readLog();
       const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0);
       const limit = Math.min(20000, Math.max(1, Number(url.searchParams.get('limit')) || 5000));
@@ -405,8 +528,13 @@ try {
 }
 await loadDb();
 await pruneLog();
+await refreshTunnel();
 setInterval(() => { pruneLog().catch(console.error); }, 24 * 3600000).unref();
-setInterval(() => { failures.sweep(); lookups.sweep(); adminFailures.sweep(); }, 10 * 60000).unref();
+setInterval(() => {
+  failures.sweep(); qrFailures.sweep(); lookups.sweep(); adminFailures.sweep();
+  flushSkipped().catch(console.error);
+  refreshTunnel();
+}, 10 * 60000).unref();
 
 server.listen(PORT, () => {
   console.log(`QR Targhe ${VERSION} in ascolto sulla porta ${PORT}`);
@@ -414,4 +542,6 @@ server.listen(PORT, () => {
   if (!PUBLIC_URL) console.warn('Attenzione: PUBLIC_URL non impostato, i QR useranno l\'indirizzo da cui si apre la gestione.');
 });
 
-for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => server.close(() => process.exit(0)));
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => { flushSkipped().catch(console.error).finally(() => server.close(() => process.exit(0))); });
+}

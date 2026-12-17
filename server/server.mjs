@@ -84,6 +84,8 @@ let dbEtag = null;
 const codeKeys = new Map(); // `${salt}|${codice}` -> chiave, solo per codici verificati
 
 const etagOf = (text) => `"${createHash('sha256').update(text).digest('hex').slice(0, 32)}"`;
+/** Cloudflare, quando comprime le risposte, trasforma l'ETag "x" in W/"x": per il confronto conta solo "x". */
+const sameVersion = (header) => !!header && String(header).trim().replace(/^W\//, '') === dbEtag;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
 async function loadDb() {
@@ -302,7 +304,8 @@ async function api(req, res, url) {
     case 'GET /api/db':
       if (!requireAdmin(req, res)) return;
       if (!db) return sendJson(res, 404, { error: 'no_db' });
-      res.writeHead(200, { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ETag: dbEtag });
+      // la versione viaggia anche in un'intestazione propria, che i proxy (Cloudflare) non modificano
+      res.writeHead(200, { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ETag: dbEtag, 'X-Archivio-Versione': dbEtag });
       return res.end(dbText);
 
     case 'PUT /api/db': {
@@ -313,11 +316,11 @@ async function api(req, res, url) {
       try { obj = JSON.parse(text); } catch { return sendJson(res, 400, { error: 'bad_json', message: 'Il file non è un JSON valido.' }); }
       if (!validDb(obj)) return sendJson(res, 400, { error: 'bad_format', message: 'Il file non è un archivio di QR Targhe.' });
       return withDbLock(async () => {
-        const ifMatch = req.headers['if-match'];
-        const ifNone = req.headers['if-none-match'];
-        if (ifNone === '*' ? !!db : (!db || ifMatch !== dbEtag)) return sendJson(res, 412, { error: 'conflict' });
+        const base = req.headers['x-archivio-base'] || req.headers['if-match'];
+        const create = req.headers['x-archivio-nuovo'] === '1' || req.headers['if-none-match'] === '*';
+        if (create ? !!db : (!db || !sameVersion(base))) return sendJson(res, 412, { error: 'conflict' });
         await saveDb(text);
-        return sendJson(res, 200, { ok: true }, { ETag: dbEtag });
+        return sendJson(res, 200, { ok: true }, { ETag: dbEtag, 'X-Archivio-Versione': dbEtag });
       });
     }
 

@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.5.2 — 2026-12-17
+- Corretto: attraverso il tunnel Cloudflare le modifiche (revoche, targhe) non venivano salvate.
+
 ## 2.5.1 — 2026-12-17
 - Corretto: revocando l'ultimo codice il PIN tornava visibile a tutti; ora le letture si bloccano.
 - Nuovo pulsante «Disattiva i codici» per rendere il PIN visibile senza codice.

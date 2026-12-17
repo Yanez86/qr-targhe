@@ -264,7 +264,8 @@ const api = {
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* risposta non JSON */ }
     if (!res.ok) throw Object.assign(new Error(apiMessage(res.status, data)), { status: res.status, data });
-    return raw ? { text, etag: res.headers.get('ETag') } : data;
+    // versione dell'archivio: intestazione propria del server (Cloudflare può modificare l'ETag)
+    return raw ? { text, etag: res.headers.get('X-Archivio-Versione') || res.headers.get('ETag') } : data;
   },
 
   async getDb(token) {
@@ -280,7 +281,8 @@ const api = {
   /** sha = ETag della versione letta; senza sha crea l'archivio, solo se non esiste già. */
   async putDb(file, sha) {
     try {
-      await this.req('db', { method: 'PUT', body: JSON.stringify(file, null, 1), headers: sha ? { 'If-Match': sha } : { 'If-None-Match': '*' } });
+      const headers = sha ? { 'If-Match': sha, 'X-Archivio-Base': sha } : { 'If-None-Match': '*', 'X-Archivio-Nuovo': '1' };
+      await this.req('db', { method: 'PUT', body: JSON.stringify(file, null, 1), headers });
     } catch (e) {
       if (e.status === 412) e.status = 409;
       throw e;

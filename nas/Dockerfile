@@ -13,6 +13,7 @@ WORKDIR /app
 
 # server (nessuna dipendenza esterna)
 COPY server/server.mjs /app/server.mjs
+COPY LICENSE /app/LICENSE
 
 # app web: solo i file da pubblicare, mai i dati
 COPY index.html app.js style.css sw.js manifest.webmanifest CHANGELOG.md /app/public/

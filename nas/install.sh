@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # QR Targhe — installazione e aggiornamento su NAS con Docker Compose e tunnel Cloudflare.
+# Copyright (C) 2026 Yanez86 — licenza GNU GPL v3 o successive (SPDX-License-Identifier: GPL-3.0-or-later), vedi LICENSE.
 #
 # Sul NAS, via SSH:
 #   curl -fsSL https://raw.githubusercontent.com/Yanez86/qr-targhe/main/nas/install.sh -o install.sh

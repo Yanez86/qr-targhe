@@ -1,5 +1,6 @@
 /*
  * QR Targhe — app web (PWA) servita dal server sul NAS (vedi server/server.mjs).
+ * Copyright (C) 2026 Yanez86 — licenza GNU GPL v3 o successive (SPDX-License-Identifier: GPL-3.0-or-later), vedi LICENSE.
  *
  * Archivio: db.json sul server, sempre cifrato (vedi README.md).
  *  - Ogni QR contiene un segreto casuale di 128 bit (`s`). Da `s` si ricavano

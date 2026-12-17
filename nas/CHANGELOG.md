@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.2.1 — 2026-12-17
+- Codice pubblicato con licenza GNU GPL v3.
+
 ## 2.2.0 — 2026-12-17
 - Porta dell'app configurabile: quella predefinita ora è 8765.
 

@@ -219,6 +219,14 @@ Sostituisci i file del progetto con quelli nuovi, lasciando `.env` e `dati`, poi
 docker compose up -d --build
 ```
 
+## Licenza
+
+QR Targhe è software libero, distribuito con licenza **GNU General Public License versione 3 o successive** (GPL-3.0-or-later): puoi usarlo, studiarlo, modificarlo e ridistribuirlo, a condizione che anche le versioni modificate che distribuisci restino sotto la stessa licenza e con il codice sorgente disponibile. Il testo completo è nel file [LICENSE](LICENSE).
+
+Copyright (C) 2026 Yanez86.
+
+I componenti di terze parti mantengono le loro licenze, compatibili con la GPL v3: [qrcode-generator](nas/lib/README.md) (MIT), [jsQR](nas/lib/README.md) (Apache-2.0) e il carattere [Inter](nas/fonts/Inter.LICENSE) (SIL Open Font License 1.1).
+
 ## Struttura del progetto
 
 ```

@@ -1,5 +1,6 @@
 /*
  * QR Targhe — server per NAS (Docker).
+ * Copyright (C) 2026 Yanez86 — licenza GNU GPL v3 o successive (SPDX-License-Identifier: GPL-3.0-or-later), vedi LICENSE.
  *
  *  - serve l'app (solo i file elencati in STATIC_*)
  *  - conserva l'archivio cifrato db.json (stesso formato dell'app) con uno

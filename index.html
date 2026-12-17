@@ -15,8 +15,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
-  <link rel="stylesheet" href="style.css?v=4">
-  <script type="module" src="app.js?v=4"></script>
+  <link rel="stylesheet" href="style.css?v=5">
+  <script type="module" src="app.js?v=5"></script>
 </head>
 <body>
   <header class="topbar">
@@ -53,6 +53,13 @@
           <span class="plate-band"><svg viewBox="0 0 20 20" aria-hidden="true"><g fill="#ffd400"><circle cx="10" cy="3" r="1.1"/><circle cx="13.5" cy="3.94" r="1.1"/><circle cx="16.06" cy="6.5" r="1.1"/><circle cx="17" cy="10" r="1.1"/><circle cx="16.06" cy="13.5" r="1.1"/><circle cx="13.5" cy="16.06" r="1.1"/><circle cx="10" cy="17" r="1.1"/><circle cx="6.5" cy="16.06" r="1.1"/><circle cx="3.94" cy="13.5" r="1.1"/><circle cx="3" cy="10" r="1.1"/><circle cx="3.94" cy="6.5" r="1.1"/><circle cx="6.5" cy="3.94" r="1.1"/></g></svg><b>I</b></span>
           <span class="plate-text" id="res-plate"></span>
           <span class="plate-band right"></span>
+        </div>
+        <div class="res-card" id="res-card-wrap" hidden>
+          <p class="pin-label">CODICE CARTA</p>
+          <div class="value-row">
+            <output class="card-value" id="res-card"></output>
+            <button class="btn small" type="button" id="btn-copy-card">Copia</button>
+          </div>
         </div>
         <p class="pin-label">PIN</p>
         <output class="pin" id="res-pin"></output>
@@ -145,12 +152,17 @@
             <button class="btn primary" type="button" id="btn-add">+ Aggiungi</button>
           </div>
         </div>
-        <input class="search" type="search" id="search" placeholder="Cerca targa o nota…" autocomplete="off" spellcheck="false">
+        <input class="search" type="search" id="search" placeholder="Cerca targa, codice carta o nota…" autocomplete="off" spellcheck="false">
         <div class="toolbar">
           <label class="check"><input type="checkbox" id="chk-all"> Seleziona tutte</label>
           <span class="spacer"></span>
           <button class="btn small" type="button" id="btn-print">Stampa QR</button>
           <button class="btn small" type="button" id="btn-import">Importa</button>
+        </div>
+        <div class="plates-head" id="plates-head" aria-hidden="true">
+          <span></span>
+          <span class="info"><span>Targa</span><span>Codice carta</span><span>PIN</span><span>Nota</span></span>
+          <span></span>
         </div>
         <ul class="plates" id="plates"></ul>
         <p class="empty muted" id="empty" hidden></p>
@@ -194,6 +206,7 @@
     <form class="form dlg-body">
       <h2 data-title></h2>
       <label>Targa <input name="plate" required autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="AB123CD"></label>
+      <label>Codice carta <span class="muted">(facoltativo)</span> <input name="card" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="40" placeholder="es. 7896 0012 3456 7890"></label>
       <label>PIN
         <span class="input-row">
           <input name="pin" required autocomplete="off" spellcheck="false" inputmode="text">
@@ -251,9 +264,9 @@
   <dialog class="dlg" id="dlg-import">
     <form class="form dlg-body">
       <h2>Importa targhe</h2>
-      <p class="muted">Una targa per riga, nel formato <code>TARGA;PIN</code> (facoltativo <code>;NOTA</code>). Vanno bene anche virgola o tabulazione, quindi puoi incollare direttamente da Excel.</p>
-      <textarea name="rows" rows="8" required spellcheck="false" placeholder="AB123CD;1234&#10;EF456GH;5678;Furgone"></textarea>
-      <label class="check"><input type="checkbox" name="update" checked> Se la targa esiste già, aggiorna il PIN</label>
+      <p class="muted">Una targa per riga: <code>TARGA;CODICE CARTA;PIN</code> (facoltativo <code>;NOTA</code>), oppure solo <code>TARGA;PIN</code>. Vanno bene anche virgola o tabulazione, quindi puoi incollare direttamente da Excel. Se la prima riga è un'intestazione (<i>Targa, Codice carta, PIN, Nota</i>) le colonne possono essere in qualsiasi ordine: così si reimporta anche il CSV esportato.</p>
+      <textarea name="rows" rows="8" required spellcheck="false" placeholder="AB123CD;7896 0012 3456 7890;1234&#10;EF456GH;7896 0098 7654 3210;5678;Furgone&#10;GG111HH;7777"></textarea>
+      <label class="check"><input type="checkbox" name="update" checked> Se la targa esiste già, aggiorna codice carta e PIN</label>
       <p class="error" data-error hidden></p>
       <div class="row end">
         <button class="btn" type="button" data-close>Annulla</button>

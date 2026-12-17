@@ -6,7 +6,7 @@
  * A ogni rilascio: aumenta ASSET_V qui e nei riferimenti ad app.js e style.css
  * di index.html, così una pagina nuova non può mai usare il codice vecchio. */
 
-const ASSET_V = '4';
+const ASSET_V = '5';
 const CACHE = `qr-targhe-v${ASSET_V}`;
 const SHELL = [
   './',

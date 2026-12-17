@@ -67,7 +67,7 @@ code { font: .9em ui-monospace, "SF Mono", Menlo, Consolas, monospace; backgroun
 .nav a { padding: 7px 12px; border-radius: 999px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: .95rem; }
 .nav a.active { background: var(--primary-soft); color: var(--primary); }
 
-main { max-width: 760px; margin: 0 auto; padding: 20px 16px calc(env(safe-area-inset-bottom) + 40px); }
+main { max-width: 1000px; margin: 0 auto; padding: 20px 16px calc(env(safe-area-inset-bottom) + 40px); }
 
 /* ---------- elementi base ---------- */
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); }
@@ -156,6 +156,10 @@ textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fon
 }
 
 .msg-card { text-align: center; max-width: 480px; margin: 24px auto 0; }
+#view-admin > .card { max-width: 640px; margin-inline: auto; }
+.res-card { margin-top: 24px; }
+.value-row { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.card-value { font: 700 clamp(20px, 6.4vw, 30px)/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .04em; word-break: break-all; user-select: all; -webkit-user-select: all; }
 .msg-icon { width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 50%; background: var(--danger-soft); color: var(--danger); font: 800 28px/52px system-ui, sans-serif; }
 
 /* ---------- scanner ---------- */
@@ -181,6 +185,23 @@ textarea { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; fon
 .plate-row.selected { border-color: var(--primary); background: var(--primary-soft); }
 .plate-row .info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
 .plate-row .note { flex-basis: 100%; font-size: .85rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plate-row .note:empty, .plate-row .c-card.empty { display: none; }
+.plate-row .c-card, .plate-row .c-pin { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.card-code { font: 600 .95rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: none; padding: 0; letter-spacing: .02em; overflow-wrap: anywhere; }
+.m-label { font-size: .75rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.plates-head { display: none; }
+
+/* schermi larghi: elenco a tabella con colonne Targa | Codice carta | PIN | Nota */
+@media (min-width: 860px) {
+  .plates-head, .plate-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 236px; align-items: center; gap: 12px; }
+  .plates-head { padding: 0 12px 6px; font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .plates-head .info, .plate-row .info { display: grid; grid-template-columns: 130px minmax(150px, 1.3fr) 96px minmax(0, 1fr); align-items: center; gap: 12px; }
+  .plate-row .note { flex-basis: auto; font-size: .9rem; }
+  .plate-row .note:empty { display: block; }
+  .plate-row .c-card.empty { display: inline-flex; }
+  .plate-row .actions { justify-content: flex-end; }
+  .m-label { display: none; }
+}
 .plate-row .actions { display: flex; gap: 4px; }
 .mini-plate {
   display: inline-block; background: #fff; color: #111;

@@ -61,6 +61,9 @@ const concat = (a, b) => { const out = new Uint8Array(a.length + b.length); out.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 const normPlate = (s) => String(s ?? '').toUpperCase().replace(/[\s\-.·_/]+/g, '');
+/** Codice carta: maiuscolo, spazi multipli ridotti; per la ricerca si ignorano spazi e trattini. */
+const normCard = (s) => String(s ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
+const compact = (s) => String(s ?? '').toUpperCase().replace(/[\s\-.]+/g, '');
 const newSecret = () => b64url(rand(16));
 const newId = () => b64url(rand(6));
 /** Vibrazione breve, solo se l'utente ha già interagito (altrimenti il browser la blocca). */
@@ -173,7 +176,7 @@ async function buildFile({ index, admin: adminKey }) {
   for (const it of index.items) {
     const secret = b64urlToBytes(it.s);
     const id = await lookupId(secret);
-    list.push([id, await seal(await entryKey(secret, master), { plate: it.plate, pin: it.pin }, id)]);
+    list.push([id, await seal(await entryKey(secret, master), { plate: it.plate, card: it.card || '', pin: it.pin }, id)]);
   }
   list.sort((a, b) => (a[0] < b[0] ? -1 : 1));
   let wraps = null;
@@ -527,6 +530,8 @@ async function showResult(k) {
     else data = await withOperatorKey(file.op, open); // archivio nel formato precedente
     if (seq !== lookupSeq) return;
     $('#res-plate').textContent = data.plate;
+    $('#res-card').textContent = data.card || '';
+    $('#res-card-wrap').hidden = !data.card;
     $('#res-pin').textContent = data.pin;
     setResult('ok');
     buzz(40);
@@ -901,7 +906,11 @@ function visibleItems() {
   const raw = $('#search').value.trim();
   const q = raw.toUpperCase();
   const qPlate = normPlate(raw);
-  return sortedItems().filter((it) => !raw || (qPlate && it.plate.includes(qPlate)) || (it.note || '').toUpperCase().includes(q));
+  const qCard = compact(raw);
+  return sortedItems().filter((it) => !raw
+    || (qPlate && it.plate.includes(qPlate))
+    || (qCard && compact(it.card).includes(qCard))
+    || (it.note || '').toUpperCase().includes(q));
 }
 
 function renderList() {
@@ -917,9 +926,10 @@ function renderList() {
     return `<li class="plate-row${sel ? ' selected' : ''}" data-id="${esc(it.id)}">
       <input type="checkbox" data-act="select" aria-label="Seleziona ${esc(it.plate)}"${sel ? ' checked' : ''}>
       <div class="info">
-        <span class="mini-plate">${esc(it.plate)}</span>
-        <button type="button" class="pin-toggle" data-act="pin" title="Mostra o nascondi il PIN">${shown ? esc(it.pin) : '••••'}</button>
-        ${it.note ? `<span class="note">${esc(it.note)}</span>` : ''}
+        <span class="c-plate"><span class="mini-plate">${esc(it.plate)}</span></span>
+        <span class="c-card${it.card ? '' : ' empty'}">${it.card ? `<span class="m-label">Carta</span> <code class="card-code">${esc(it.card)}</code>` : '<span class="muted">—</span>'}</span>
+        <span class="c-pin"><span class="m-label">PIN</span> <button type="button" class="pin-toggle" data-act="pin" title="Mostra o nascondi il PIN">${shown ? esc(it.pin) : '••••'}</button></span>
+        <span class="c-note note">${esc(it.note || '')}</span>
       </div>
       <div class="actions">
         <button type="button" class="btn small" data-act="qr">QR</button>
@@ -929,6 +939,7 @@ function renderList() {
     </li>`;
   }).join('');
 
+  $('#plates-head').hidden = !items.length;
   const empty = $('#empty');
   if (!admin.index.items.length) {
     empty.textContent = 'Nessuna targa in archivio. Premi «+ Aggiungi» oppure «Importa».';
@@ -960,19 +971,22 @@ function editEntry(item) {
     init(form) {
       $('[data-title]', dlg).textContent = item ? 'Modifica targa' : 'Nuova targa';
       form.plate.value = item?.plate || '';
+      form.card.value = item?.card || '';
       form.pin.value = item?.pin || '';
       form.note.value = item?.note || '';
       $('[data-gen]', dlg).onclick = () => { form.pin.value = randomPin(); };
     },
     submit(fd) {
       const plate = normPlate(fd.get('plate'));
+      const card = normCard(fd.get('card'));
       const pin = String(fd.get('pin')).trim();
       const note = String(fd.get('note')).trim();
       if (!plate) throw new Error('Inserisci la targa.');
       if (plate.length > 16) throw new Error('La targa è troppo lunga.');
+      if (card.length > 40) throw new Error('Il codice carta è troppo lungo.');
       if (!pin) throw new Error('Inserisci il PIN.');
       if (admin.index.items.some((x) => x.plate === plate && x.id !== item?.id)) throw new Error(`La targa ${plate} è già in archivio.`);
-      return { plate, pin, note };
+      return { plate, card, pin, note };
     },
   });
 }
@@ -984,7 +998,7 @@ async function actAdd() {
     const item = await mutate('Salvataggio su GitHub…', ({ index }) => {
       if (index.items.some((x) => x.plate === v.plate)) throw new Error(`La targa ${v.plate} è già in archivio.`);
       const now = new Date().toISOString();
-      const it = { id: newId(), s: newSecret(), plate: v.plate, pin: v.pin, note: v.note, created: now, updated: now };
+      const it = { id: newId(), s: newSecret(), plate: v.plate, card: v.card, pin: v.pin, note: v.note, created: now, updated: now };
       index.items.push(it);
       return it;
     });
@@ -1091,22 +1105,59 @@ async function printFlow(items) {
   window.print();
 }
 
+/** Divide una riga CSV: «;» o tabulazione se presenti, altrimenti la virgola; rispetta le virgolette. */
+function splitRow(line) {
+  const delim = line.includes(';') ? ';' : line.includes('\t') ? '\t' : ',';
+  const out = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch !== '"') cur += ch;
+      else if (line[i + 1] === '"') { cur += '"'; i++; } else quoted = false;
+    } else if (ch === '"' && !cur.trim()) { quoted = true; cur = ''; }
+    else if (ch === delim) { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out.map((c) => c.trim().replace(/^="(.*)"$/, '$1')); // ="0042" = testo per Excel
+}
+
+/**
+ * Righe: TARGA;CARTA;PIN;NOTA, oppure TARGA;PIN con due sole colonne.
+ * Con una riga di intestazione (Targa, Codice carta, PIN, Nota) l'ordine è libero.
+ */
 function parseImport(text) {
   const rows = [];
   const errors = [];
+  let map = null;
+  let first = true;
   text.split(/\r?\n/).forEach((line, i) => {
     const l = line.trim();
     if (!l) return;
-    let parts = l.split(/[;\t,]/).map((p) => p.trim().replace(/^"(.*)"$/, '$1'));
+    let parts = splitRow(l);
+    if (first) {
+      first = false;
+      const find = (re) => parts.findIndex((p) => re.test(p.trim()));
+      if (find(/^targa$/i) >= 0 && find(/^pin$/i) >= 0) {
+        map = { plate: find(/^targa$/i), card: find(/carta/i), pin: find(/^pin$/i), note: find(/^not[ae]$/i) };
+        return;
+      }
+    }
     if (parts.length < 2) {
       const m = l.match(/^(.+?)\s+(\S+)$/);
       parts = m ? [m[1], m[2]] : parts;
     }
-    const plate = normPlate(parts[0]);
-    const pin = (parts[1] || '').trim();
-    if (i === 0 && /targa/i.test(parts[0]) && /pin/i.test(parts[1] || '')) return; // intestazione
+    const at = (k) => (map ? (map[k] >= 0 ? parts[map[k]] || '' : '') : '');
+    let plate, card, pin, note;
+    if (map) [plate, card, pin, note] = [at('plate'), at('card'), at('pin'), at('note')];
+    else if (parts.length === 2) [plate, card, pin, note] = [parts[0], '', parts[1], ''];
+    else [plate, card, pin, note] = [parts[0], parts[1], parts[2], parts.slice(3).join(' ')];
+    plate = normPlate(plate);
+    pin = String(pin || '').trim();
     if (!plate || !pin) { errors.push(`Riga ${i + 1}: «${l.slice(0, 40)}»`); return; }
-    rows.push({ plate, pin, note: (parts.slice(2).join(' ') || '').trim() });
+    rows.push({ plate, card: normCard(card), pin, note: String(note || '').trim() });
   });
   return { rows, errors };
 }
@@ -1132,10 +1183,11 @@ async function actImport() {
       for (const r of parsed.rows) {
         const it = index.items.find((x) => x.plate === r.plate);
         if (!it) {
-          index.items.push({ id: newId(), s: newSecret(), plate: r.plate, pin: r.pin, note: r.note, created: now, updated: now });
+          index.items.push({ id: newId(), s: newSecret(), plate: r.plate, card: r.card, pin: r.pin, note: r.note, created: now, updated: now });
           out.added++;
         } else if (parsed.update) {
           it.pin = r.pin;
+          if (r.card) it.card = r.card;
           if (r.note) it.note = r.note;
           it.updated = now;
           out.updated++;
@@ -1156,9 +1208,13 @@ function csvCell(v) {
   return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** Numeri lunghi o con zeri iniziali: scritti come testo, altrimenti Excel li altera. */
+const xlsText = (v) => (/^\d+$/.test(v) && (v.length > 11 || v.startsWith('0')) ? `="${v}"` : csvCell(v));
+
 function actExport() {
-  const rows = [['Targa', 'PIN', 'Nota', 'Link QR'], ...sortedItems().map((it) => [it.plate, it.pin, it.note || '', qrUrl(it.s)])];
-  const csv = '﻿' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
+  const head = ['Targa', 'Codice carta', 'PIN', 'Nota', 'Link QR'].join(';');
+  const lines = sortedItems().map((it) => [csvCell(it.plate), xlsText(it.card || ''), xlsText(it.pin), csvCell(it.note || ''), csvCell(qrUrl(it.s))].join(';'));
+  const csv = '\ufeff' + [head, ...lines].join('\r\n');
   download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `qr-targhe-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
@@ -1329,6 +1385,7 @@ function wire() {
   }
 
   $('#btn-copy-pin').onclick = async () => { if (await copyText($('#res-pin').textContent)) toast('PIN copiato'); };
+  $('#btn-copy-card').onclick = async () => { if (await copyText($('#res-card').textContent)) toast('Codice carta copiato'); };
   $('#btn-result-retry').onclick = () => route();
   for (const k of LS_OLD_KEYS) store.set(k, null);
 

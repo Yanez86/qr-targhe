@@ -16,8 +16,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
   <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2.3.0">
-  <script type="module" src="app.js?v=2.3.0"></script>
+  <link rel="stylesheet" href="style.css?v=2.4.0">
+  <script type="module" src="app.js?v=2.4.0"></script>
 </head>
 <body>
   <header class="topbar">
@@ -57,11 +57,12 @@
           <span class="plate-band right"></span>
         </div>
         <div class="res-card" id="res-card-wrap" hidden>
-          <p class="pin-label">CODICE CARTA</p>
-          <div class="value-row">
-            <output class="card-value" id="res-card"></output>
-            <button class="btn small" type="button" id="btn-copy-card">Copia</button>
+          <div class="cc" role="group" aria-label="Codice carta">
+            <div class="cc-top"><span class="cc-chip" aria-hidden="true"></span><small>CODICE CARTA</small><svg class="cc-wave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 7.5a6.5 6.5 0 0 1 0 9"/><path d="M12 5a10 10 0 0 1 0 14"/><path d="M16 2.5a13.5 13.5 0 0 1 0 19"/></svg></div>
+            <output class="cc-number" id="res-card"></output>
+            <div class="cc-bottom"><div><small>VEICOLO</small><b id="res-card-plate"></b></div><img class="cc-logo" src="icons/icon.svg" alt=""></div>
           </div>
+          <button class="btn small cc-copy" type="button" id="btn-copy-card">Copia codice carta</button>
         </div>
         <p class="pin-label">PIN</p>
         <output class="pin" id="res-pin"></output>

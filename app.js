@@ -68,6 +68,11 @@ const normPlate = (s) => String(s ?? '').toUpperCase().replace(/[\s\-.·_/]+/g, 
 /** Codice carta: maiuscolo, spazi multipli ridotti; per la ricerca si ignorano spazi e trattini. */
 const normCard = (s) => String(s ?? '').toUpperCase().trim().replace(/\s+/g, ' ');
 const compact = (s) => String(s ?? '').toUpperCase().replace(/[\s\-.]+/g, '');
+/** Solo per la visualizzazione: i numeri lunghi vanno in gruppi di 4 cifre, come sulle carte vere. */
+const groupCard = (s) => {
+  const c = compact(s);
+  return /^\d{8,}$/.test(c) ? c.replace(/(\d{4})(?=\d)/g, '$1 ') : String(s ?? '');
+};
 const newSecret = () => b64url(rand(16));
 const newId = () => b64url(rand(6));
 /** Vibrazione breve, solo se l'utente ha già interagito (altrimenti il browser la blocca). */
@@ -500,7 +505,9 @@ async function showResult(k) {
     }
     if (seq !== lookupSeq) return;
     $('#res-plate').textContent = data.plate;
-    $('#res-card').textContent = data.card || '';
+    $('#res-card').textContent = groupCard(data.card);
+    $('#res-card').dataset.raw = data.card || '';
+    $('#res-card-plate').textContent = data.plate;
     $('#res-card-wrap').hidden = !data.card;
     $('#res-pin').textContent = data.pin;
     setResult('ok');
@@ -915,7 +922,7 @@ function renderList() {
       <input type="checkbox" data-act="select" aria-label="Seleziona ${esc(it.plate)}"${sel ? ' checked' : ''}>
       <div class="info">
         <span class="c-plate"><span class="mini-plate">${esc(it.plate)}</span></span>
-        <span class="c-card${it.card ? '' : ' empty'}">${it.card ? `<span class="m-label">Carta</span> <code class="card-code">${esc(it.card)}</code>` : '<span class="muted">—</span>'}</span>
+        <span class="c-card${it.card ? '' : ' empty'}">${it.card ? `<span class="cc-mini" title="Codice carta"><span class="cc-chip" aria-hidden="true"></span><span class="cc-num">${esc(groupCard(it.card))}</span></span>` : '<span class="muted">—</span>'}</span>
         <span class="c-pin"><span class="m-label">PIN</span> <button type="button" class="pin-toggle" data-act="pin" title="Mostra o nascondi il PIN">${shown ? esc(it.pin) : '••••'}</button></span>
         <span class="c-note note">${esc(it.note || '')}</span>
       </div>
@@ -1459,7 +1466,7 @@ function wire() {
   }
 
   $('#btn-copy-pin').onclick = async () => { if (await copyText($('#res-pin').textContent)) toast('PIN copiato'); };
-  $('#btn-copy-card').onclick = async () => { if (await copyText($('#res-card').textContent)) toast('Codice carta copiato'); };
+  $('#btn-copy-card').onclick = async () => { if (await copyText($('#res-card').dataset.raw || $('#res-card').textContent)) toast('Codice carta copiato'); };
   $('#btn-result-retry').onclick = () => route();
   for (const k of LS_OLD_KEYS) store.set(k, null);
 

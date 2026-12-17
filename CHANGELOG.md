@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.4.0 — 2026-12-17
+- Codice carta disegnato come una carta di credito, nell'elenco e dopo la scansione.
+
 ## 2.3.0 — 2026-12-17
 - Rimossa la vecchia versione su GitHub: l'app è solo sul NAS.
 - Nuovo indirizzo dello script di installazione.

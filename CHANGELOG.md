@@ -2,6 +2,10 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.7.0 — 2026-12-20
+- Le «Novità» si leggono dentro l'app, anche dalla pagina iniziale.
+- I codici di accesso possono avere 6 caratteri; «Genera codice» li crea da 6.
+
 ## 2.6.0 — 2026-12-20
 - L'app si può pubblicare anche su Cloudflare, gratis e senza NAS.
 - Nuove «Versioni precedenti» per tornare a un archivio salvato prima.

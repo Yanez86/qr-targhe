@@ -398,6 +398,12 @@ dialog.dlg::backdrop { background: rgba(20, 30, 48, .55); }
 .set:first-of-type { padding-top: 8px; }
 .set p { margin-bottom: 8px; font-size: .92rem; }
 .set h3 { margin-bottom: 6px; }
+.linklike[data-news] { padding: 4px 0; }
+.news-v { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.news-v:last-child { border-bottom: 0; margin-bottom: 8px; }
+.news-v h3 { margin-bottom: 4px; }
+.news-v h3 .muted { font-weight: 400; font-size: .85rem; margin-left: 4px; }
+.news-v ul { margin: 0; padding-left: 20px; font-size: .92rem; }
 .codes-status { font-weight: 600; margin: 4px 0 8px; color: var(--accent-ink); }
 .codes { list-style: none; margin: 0 0 16px; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; overflow-x: hidden; }
 .codes li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--border); border-left: 4px solid var(--green); border-radius: var(--radius-sm); }

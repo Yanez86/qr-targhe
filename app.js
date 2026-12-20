@@ -80,8 +80,8 @@ const newId = () => b64url(rand(6));
 const buzz = (ms) => { if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(ms); };
 /** Codici di accesso: maiuscole/minuscole indifferenti, spazi e trattini ignorati. */
 const normCode = (s) => String(s ?? '').toUpperCase().replace(/[\s\-._]+/g, '');
-const CODE_RE = /^[A-Z0-9]{8,32}$/;
-const randomCode = (len = 8) => {
+const CODE_RE = /^[A-Z0-9]{6,32}$/;
+const randomCode = (len = 6) => {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // senza 0/O e 1/I
   return [...crypto.getRandomValues(new Uint8Array(len))].map((n) => alphabet[n % 32]).join('');
 };
@@ -1287,7 +1287,6 @@ function openSettings() {
   const dlg = $('#dlg-settings');
   $('[data-repo]', dlg).textContent = `Indirizzo nei QR: ${serverInfo?.publicUrl || APP_BASE}`;
   $('[data-codes-status]', dlg).textContent = codesStatus();
-  $('[data-changelog]', dlg).href = 'CHANGELOG.md';
   const act = (name) => $(`[data-act="${name}"]`, dlg);
 
   const run = (fn) => () => { dlg.close(); fn(); };
@@ -1319,6 +1318,46 @@ function openSettings() {
     location.hash = '';
   });
   dlg.showModal();
+}
+
+/* ---------- novità (CHANGELOG.md) ---------- */
+
+/** Legge CHANGELOG.md: per ogni versione («## X.Y.Z — AAAA-MM-GG») le sue voci («- …»). */
+function parseChangelog(md) {
+  const out = [];
+  for (const line of md.split(/\r?\n/)) {
+    const h = line.match(/^##\s+(\d+\.\d+\.\d+)(?:\s+\S+\s+(\d{4}-\d{2}-\d{2}))?/);
+    if (h) { out.push({ version: h[1], date: h[2] || '', items: [] }); continue; }
+    const li = line.match(/^\s*[-*]\s+(.+)/);
+    if (li && out.length) out[out.length - 1].items.push(li[1].replace(/\*\*|`/g, '').trim());
+  }
+  return out;
+}
+
+const fmtDay = (iso) => {
+  const d = new Date(`${iso}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+};
+
+async function openNews() {
+  const dlg = $('#dlg-news');
+  const status = $('[data-status]', dlg);
+  const list = $('[data-list]', dlg);
+  status.textContent = 'Caricamento…';
+  list.innerHTML = '';
+  if (!dlg.open) dlg.showModal();
+  try {
+    const res = await fetch('CHANGELOG.md', { cache: 'no-cache' });
+    const versions = res.ok ? parseChangelog(await res.text()) : [];
+    if (!versions.length) throw new Error('vuoto');
+    status.textContent = `Versione in uso: ${APP_VERSION}. La più recente è in alto.`;
+    list.innerHTML = versions.map((v) => `<section class="news-v">
+        <h3>${esc(v.version)}${v.date ? ` <span class="muted">${esc(fmtDay(v.date))}</span>` : ''}</h3>
+        <ul>${v.items.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+      </section>`).join('');
+  } catch {
+    status.textContent = 'Novità non disponibili: controlla la connessione e riprova.';
+  }
 }
 
 /* ---------- versioni precedenti dell'archivio ---------- */
@@ -1453,7 +1492,7 @@ function openCodes() {
     e.preventDefault();
     setFormError(form, '');
     const { rows, errors } = parseCodes(form.codes.value);
-    if (errors.length) return setFormError(form, `Codici non validi (servono da 8 a 32 lettere o cifre):\n${errors.slice(0, 5).join('\n')}`);
+    if (errors.length) return setFormError(form, `Codici non validi (servono da 6 a 32 lettere o cifre):\n${errors.slice(0, 5).join('\n')}`);
     if (!rows.length) return setFormError(form, 'Scrivi almeno un codice.');
     const list = rows.map((r) => r.code);
     const dup = list.find((c, i) => list.indexOf(c) !== i);
@@ -1618,6 +1657,7 @@ function exportLog() {
 
 function wire() {
   for (const el of $$('[data-version]')) el.textContent = `Versione ${APP_VERSION}`;
+  for (const el of $$('[data-news]')) el.onclick = () => openNews();
   window.addEventListener('hashchange', route);
   document.addEventListener('click', (e) => {
     const closer = e.target.closest('[data-close]');

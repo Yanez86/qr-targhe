@@ -209,7 +209,7 @@ Dal pulsante **QR** di una targa (stampa, PNG, condivisione) oppure con **Stampa
 - Dopo 10 tentativi falliti in 15 minuti (codici errati o QR inesistenti) le letture da quella rete vengono sospese per qualche minuto. Dopo 20 codici errati sullo stesso QR, da qualsiasi rete, si blocca per qualche minuto quel QR.
 
 ### Codici di accesso
-Impostazioni → **Codici di accesso → Gestisci codici**: uno per riga, da 8 a 32 lettere o cifre, con una nota dopo «;» (es. `K7QM4XPA;Mario Rossi`) per sapere a chi l'hai dato. Meglio usare **Genera codice**: i codici inventati si indovinano più facilmente. Ogni codice apre tutti i QR. **Revoca** lo disattiva subito; revocando anche l'ultimo, nessuno può più leggere i PIN finché non ne aggiungi uno. Per rendere il PIN visibile a chiunque scansioni, senza codice, usa **Disattiva i codici**.
+Impostazioni → **Codici di accesso → Gestisci codici**: uno per riga, da 6 a 32 lettere o cifre, con una nota dopo «;» (es. `K7QM4X;Mario Rossi`) per sapere a chi l'hai dato. Meglio usare **Genera codice**: i codici inventati si indovinano più facilmente. Ogni codice apre tutti i QR. **Revoca** lo disattiva subito; revocando anche l'ultimo, nessuno può più leggere i PIN finché non ne aggiungi uno. Per rendere il PIN visibile a chiunque scansioni, senza codice, usa **Disattiva i codici**.
 
 ### Storico accessi
 Gestione → **Accessi**. Per ogni lettura:

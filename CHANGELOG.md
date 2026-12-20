@@ -2,6 +2,11 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.7.2 — 2026-12-20
+- Il server del NAS e quello di Cloudflare seguono esattamente le stesse regole.
+- Su Cloudflare, richieste enormi non possono più bloccare le letture dei PIN.
+- Le raffiche di chiavi di gestione sbagliate vengono fermate davvero.
+
 ## 2.7.1 — 2026-12-20
 - Le «Novità» sono nella Gestione e non più nella pagina iniziale.
 

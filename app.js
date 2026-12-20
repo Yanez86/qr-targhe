@@ -1,5 +1,5 @@
 /*
- * QR Targhe — app web (PWA) servita dal server sul NAS (vedi server/server.mjs).
+ * QR Targhe — app web (PWA) servita dal server sul NAS (server/server.mjs) o da Cloudflare (cloudflare/worker.mjs).
  * Copyright (C) 2026 Yanez86 — licenza GNU GPL v3 o successive (SPDX-License-Identifier: GPL-3.0-or-later), vedi LICENSE.
  *
  * Archivio: db.json sul server, sempre cifrato (vedi README.md).
@@ -21,8 +21,6 @@ const KDF_ITER = 600000;
 const LS_SRV = 'qrt.server';
 const LS_ADMIN = 'qrt.adminKey';
 const LS_DEVICE = 'qrt.device';
-// chiavi delle versioni precedenti, da cancellare
-const LS_OLD_KEYS = ['qrt.opKey', 'qrt.accessKey', 'qrt.github'];
 const LS_PRINT = 'qrt.print';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -115,13 +113,7 @@ function download(blob, name) {
 }
 
 async function copyText(text) {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* fallback sotto */ }
-  const ta = Object.assign(document.createElement('textarea'), { value: text });
-  ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.append(ta); ta.select();
-  const ok = document.execCommand('copy');
-  ta.remove();
-  return ok;
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
 }
 
 /* ============================== crittografia ============================== */
@@ -266,8 +258,8 @@ const api = {
     let data = null;
     try { data = text ? JSON.parse(text) : null; } catch { /* risposta non JSON */ }
     if (!res.ok) throw Object.assign(new Error(apiMessage(res.status, data)), { status: res.status, data });
-    // versione dell'archivio: intestazione propria del server (Cloudflare può modificare l'ETag)
-    return raw ? { text, etag: res.headers.get('X-Archivio-Versione') || res.headers.get('ETag') } : data;
+    // versione dell'archivio: intestazione propria del server, che Cloudflare non modifica (l'ETag sì)
+    return raw ? { text, etag: res.headers.get('X-Archivio-Versione') } : data;
   },
 
   async getDb(token) {
@@ -283,7 +275,7 @@ const api = {
   /** sha = ETag della versione letta; senza sha crea l'archivio, solo se non esiste già. */
   async putDb(file, sha) {
     try {
-      const headers = sha ? { 'If-Match': sha, 'X-Archivio-Base': sha } : { 'If-None-Match': '*', 'X-Archivio-Nuovo': '1' };
+      const headers = sha ? { 'X-Archivio-Base': sha } : { 'X-Archivio-Nuovo': '1' };
       await this.req('db', { method: 'PUT', body: JSON.stringify(file, null, 1), headers });
     } catch (e) {
       if (e.status === 412) e.status = 409;
@@ -519,7 +511,9 @@ async function showResult(k) {
       if (e.data?.error !== 'code_required') throw lookupError(e);
       // il server indica sale e iterazioni: la chiave del codice (PBKDF2, lenta apposta) la calcola il telefono
       const { salt, iter } = e.data;
-      const derive = typeof salt === 'string' && Number.isInteger(iter) && iter > 0 && iter <= 10000000;
+      if (typeof salt !== 'string' || !Number.isInteger(iter) || iter < 1 || iter > 10000000) {
+        throw new UserError('Errore', 'Risposta del server non valida: ricarica la pagina e riprova.');
+      }
       data = await askPassword({
         title: 'Codice di accesso',
         message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
@@ -529,8 +523,7 @@ async function showResult(k) {
           const code = normCode(input);
           if (!code) throw new Error('Inserisci il codice.');
           try {
-            // la chiave del codice; a un server di una versione precedente si manda il codice e la calcola lui
-            return await ask(derive ? { key: bytesToB64(await pbkdf2(code, b64ToBytes(salt), iter)) } : { code });
+            return await ask({ key: bytesToB64(await pbkdf2(code, b64ToBytes(salt), iter)) });
           } catch (err) {
             if (err.data?.error === 'code_invalid') throw new Error('Codice non valido o revocato.');
             throw lookupError(err);
@@ -1580,7 +1573,7 @@ async function showLog() {
   empty.textContent = 'Caricamento…';
   empty.hidden = false;
   try {
-    const data = await api.req('log?limit=20000');
+    const data = await api.req('log');
     logState.entries = data.entries || [];
     logState.total = data.total || 0;
     logState.retention = data.retentionDays || 0;
@@ -1598,7 +1591,7 @@ async function showLog() {
 
 function logRow(e) {
   const [label, kind] = LOG_RESULTS[e.r] || [e.r, 'warn'];
-  const when = new Date(e.t).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const when = fmtWhen(e.t);
   // riga riassuntiva del server quando lo storico è troppo grande per registrare ogni tentativo fallito
   if (e.r === 'non_registrati') {
     return { e, label: `${e.n || 0} non registrati`, kind, plate: '', code: '', note: '', phone: 'Tentativi falliti solo contati: storico pieno', deviceId: '', when, net: '' };
@@ -1675,7 +1668,6 @@ function wire() {
   $('#btn-copy-pin').onclick = async () => { if (await copyText($('#res-pin').textContent)) toast('PIN copiato'); };
   $('#btn-copy-card').onclick = async () => { if (await copyText($('#res-card').dataset.raw || $('#res-card').textContent)) toast('Codice carta copiato'); };
   $('#btn-result-retry').onclick = () => route();
-  for (const k of LS_OLD_KEYS) store.set(k, null);
 
   let installEvent = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; $('#btn-install').hidden = false; });

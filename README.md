@@ -225,7 +225,7 @@ Si può cercare, filtrare per esito ed **esportare in CSV**. Le letture vengono 
 **Privacy:** lo storico registra chi legge i PIN e quando. Va comunicato a chi usa l'app, con l'informativa privacy (in Italia vale anche l'art. 4 dello Statuto dei lavoratori).
 
 ### Impostazioni
-Indirizzo usato nei QR, cambio della chiave di gestione e della password amministratore, codici di accesso, **backup** (CSV in chiaro, archivio cifrato `db.json`), **versioni precedenti** dell'archivio da ripristinare, versione con le **Novità** (anche dal pulsante **Novità** della Gestione), **Esci** (cancella chiave e password da quel dispositivo).
+Indirizzo usato nei QR, reinserimento della chiave di gestione (la chiave si cambia sul server: `ADMIN_TOKEN`), cambio della password amministratore, codici di accesso, **backup** (CSV in chiaro, archivio cifrato `db.json`), **versioni precedenti** dell'archivio da ripristinare, versione con le **Novità** (anche dal pulsante **Novità** della Gestione), **Esci** (cancella chiave e password da quel dispositivo).
 
 ---
 
@@ -290,8 +290,9 @@ I componenti di terze parti mantengono le loro licenze, compatibili con la GPL v
 
 ```
 install.sh, aggiorna.sh    installazione e aggiornamento automatici sul NAS
-server/server.mjs          server per NAS: file dell'app, archivio, lettura dei PIN, storico
-cloudflare/                server per Cloudflare Workers con la stessa API (worker.mjs), configurazione
+server/nucleo.mjs          API comune ai due server: lettura dei PIN, limiti, gestione, intestazioni di sicurezza
+server/server.mjs          server per NAS: file dell'app, archivio, versioni e storico su file
+cloudflare/                server per Cloudflare Workers (worker.mjs: archivio, versioni e storico in SQLite), configurazione
                            (wrangler.jsonc), preparazione e pubblicazione (prepara.mjs, pubblica.mjs)
 .github/workflows/         «Pubblica su Cloudflare» (cloudflare.yml), avviato a mano
 Dockerfile                 immagine Docker (Node.js 22 Alpine)

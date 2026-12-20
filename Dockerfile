@@ -12,7 +12,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 # server (nessuna dipendenza esterna)
-COPY server/server.mjs /app/server.mjs
+COPY server/server.mjs server/nucleo.mjs /app/
 COPY LICENSE /app/LICENSE
 
 # app web: solo i file da pubblicare, mai i dati

@@ -128,7 +128,6 @@ main { max-width: 1000px; margin: 0 auto; padding: 26px max(16px, env(safe-area-
 .row.wrap { flex-wrap: wrap; margin-top: 8px; }
 .center-row { justify-content: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
-.foot { text-align: center; margin-top: 28px; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -168,7 +167,6 @@ input:not([type="checkbox"]):not([type="file"]):focus, select:focus, textarea:fo
 textarea { resize: vertical; }
 .input-row { display: flex; gap: 8px; }
 .input-row input { flex: 1; min-width: 0; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .hint { font-size: .87rem; color: var(--muted); margin: -4px 0 0; }
 .error { color: var(--danger); background: var(--danger-soft); padding: 10px 12px; border-radius: var(--radius-sm); margin: 0; font-size: .92rem; overflow-wrap: anywhere; }
 
@@ -322,7 +320,6 @@ p.empty { text-align: center; padding: 32px 0; }
 @media (max-width: 560px) {
   .plate-row { grid-template-columns: auto minmax(0, 1fr); }
   .plate-row .actions { grid-column: 1 / -1; justify-content: flex-end; }
-  .grid2 { grid-template-columns: 1fr; }
   .toolbar .spacer { flex-basis: 100%; height: 0; }
   .toolbar .btn { flex: 1 1 calc(50% - 4px); }
   .admin-head h2 { font-size: 1.25rem; }

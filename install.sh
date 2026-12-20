@@ -144,13 +144,11 @@ else
   tar -xzf "$TMP/app.tar.gz" -C "$TMP/src"
   SRC="$(find "$TMP/src" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 fi
-# fino alla 2.2.x la versione per NAS era nella cartella nas/ del repository
-if [ -f "$SRC/nas/docker-compose.yml" ]; then SRC="$SRC/nas"; fi
 [ -f "$SRC/docker-compose.yml" ] && [ -f "$SRC/server/server.mjs" ] || die "I file scaricati non sono quelli attesi (manca docker-compose.yml o server/server.mjs)."
 for item in "$SRC"/* "$SRC"/.[!.]*; do
   [ -e "$item" ] || continue
   name="$(basename "$item")"
-  case "$name" in .git|.github|.gitignore|.nojekyll|CLAUDE.md|cloudflare|data|dati|.env) continue ;; esac
+  case "$name" in .git|.github|.gitignore|CLAUDE.md|cloudflare|data|dati|.env) continue ;; esac
   if [ "$name" = install.sh ]; then
     # questo script potrebbe essere in esecuzione: lo sostituisco con una rinomina, non sovrascrivendolo
     cp "$item" "$DIR/.install.sh.nuovo" && mv -f "$DIR/.install.sh.nuovo" "$DIR/install.sh"

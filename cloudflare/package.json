@@ -1,0 +1,18 @@
+{
+  "name": "qr-targhe-cloudflare",
+  "private": true,
+  "type": "module",
+  "description": "QR Targhe su Cloudflare Workers (vedi README.md nella radice del repository)",
+  "license": "GPL-3.0-or-later",
+  "devDependencies": {
+    "wrangler": "4.176.0"
+  },
+  "scripts": {
+    "prepara": "node prepara.mjs",
+    "dev": "node prepara.mjs && wrangler dev",
+    "pubblica": "node pubblica.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

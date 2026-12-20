@@ -16,8 +16,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
   <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2.5.5">
-  <script type="module" src="app.js?v=2.5.5"></script>
+  <link rel="stylesheet" href="style.css?v=2.6.0">
+  <script type="module" src="app.js?v=2.6.0"></script>
 </head>
 <body>
   <header class="topbar">
@@ -114,7 +114,7 @@
 
       <div data-panel="setup" class="card" hidden>
         <h2>Accedi alla gestione</h2>
-        <p class="muted">Inserisci la <b>chiave di gestione</b>: è il valore <code>ADMIN_TOKEN</code> del file <code>.env</code> sul NAS. Resta salvata solo su questo dispositivo.</p>
+        <p class="muted" id="setup-help">Inserisci la <b>chiave di gestione</b>: è il valore <code>ADMIN_TOKEN</code> impostato sul server. Resta salvata solo su questo dispositivo.</p>
         <form id="form-setup" class="form" autocomplete="off">
           <label>Chiave di gestione
             <input name="token" type="password" required autocomplete="off" spellcheck="false">
@@ -138,7 +138,7 @@
           <button class="btn primary" type="submit">Crea archivio</button>
         </form>
         <div class="or-sep"><span>oppure</span></div>
-        <p class="muted">Hai già un archivio, ad esempio quello della versione su GitHub (<code>data/db.json</code>)? Caricalo: password, codici di accesso e QR già stampati restano validi.</p>
+        <p class="muted">Hai già un archivio, ad esempio il <code>db.json</code> di un'altra installazione (sul NAS è nella cartella <code>dati</code>)? Caricalo: password, codici di accesso e QR già stampati restano validi.</p>
         <label class="btn">Carica un archivio esistente<input class="sr-only" type="file" accept=".json,application/json" id="import-db"></label>
       </div>
 
@@ -320,8 +320,12 @@
       </section>
       <section class="set">
         <h3>Backup</h3>
-        <p class="muted">Esporta l'elenco in chiaro (CSV, si apre con Excel). Conservalo in un posto sicuro.</p>
-        <button class="btn small" type="button" data-act="export">Esporta CSV</button>
+        <p class="muted">Esporta l'elenco in chiaro (CSV, si apre con Excel). Conservalo in un posto sicuro. Il server conserva anche le versioni precedenti dell'archivio, per tornare indietro in caso di errore.</p>
+        <div class="row wrap">
+          <button class="btn small" type="button" data-act="export">Esporta CSV</button>
+          <button class="btn small" type="button" data-act="versions">Versioni precedenti</button>
+          <button class="btn small" type="button" data-act="download">Scarica archivio cifrato (db.json)</button>
+        </div>
       </section>
       <section class="set">
         <h3>Informazioni</h3>
@@ -356,6 +360,16 @@
         <button class="btn small ghost danger" type="button" data-act="disable" hidden>Disattiva i codici</button>
         <button class="btn" type="button" data-close>Chiudi</button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog class="dlg" id="dlg-versions">
+    <div class="dlg-body">
+      <h2>Versioni precedenti</h2>
+      <p class="muted">Il server conserva le versioni precedenti dell'archivio, una per salvataggio. Ripristinandone una, l'archivio torna com'era in quel momento: targhe, PIN, codici di accesso e password amministratore di allora. La versione attuale resta tra le precedenti, così puoi sempre tornare indietro.</p>
+      <p class="codes-status" data-status></p>
+      <ul class="codes versions" data-list></ul>
+      <div class="row end"><button class="btn" type="button" data-close>Chiudi</button></div>
     </div>
   </dialog>
 

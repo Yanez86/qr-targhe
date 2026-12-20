@@ -16,8 +16,8 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="QR Targhe">
   <link rel="preload" href="fonts/inter-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=2.7.0">
-  <script type="module" src="app.js?v=2.7.0"></script>
+  <link rel="stylesheet" href="style.css?v=2.7.1">
+  <script type="module" src="app.js?v=2.7.1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -41,7 +41,7 @@
           <button class="btn big ghost" type="button" id="btn-install" hidden>Installa l'app sul telefono</button>
         </div>
       </div>
-      <p class="app-version"><span data-version></span> · <button type="button" class="linklike" data-news>Novità</button></p>
+      <p class="app-version" data-version></p>
     </section>
 
     <!-- RISULTATO -->
@@ -159,6 +159,7 @@
           <button class="btn small" type="button" id="btn-print">Stampa QR</button>
           <button class="btn small" type="button" id="btn-import">Importa</button>
           <button class="btn small" type="button" id="btn-log">Accessi</button>
+          <button class="btn small" type="button" data-news>Novità</button>
         </div>
         <div class="plates-head" id="plates-head" aria-hidden="true">
           <span></span>

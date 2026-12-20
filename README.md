@@ -225,7 +225,7 @@ Si può cercare, filtrare per esito ed **esportare in CSV**. Le letture vengono 
 **Privacy:** lo storico registra chi legge i PIN e quando. Va comunicato a chi usa l'app, con l'informativa privacy (in Italia vale anche l'art. 4 dello Statuto dei lavoratori).
 
 ### Impostazioni
-Indirizzo usato nei QR, cambio della chiave di gestione e della password amministratore, codici di accesso, **backup** (CSV in chiaro, archivio cifrato `db.json`), **versioni precedenti** dell'archivio da ripristinare, versione con le **Novità**, **Esci** (cancella chiave e password da quel dispositivo).
+Indirizzo usato nei QR, cambio della chiave di gestione e della password amministratore, codici di accesso, **backup** (CSV in chiaro, archivio cifrato `db.json`), **versioni precedenti** dell'archivio da ripristinare, versione con le **Novità** (anche dal pulsante **Novità** della Gestione), **Esci** (cancella chiave e password da quel dispositivo).
 
 ---
 

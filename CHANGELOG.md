@@ -2,6 +2,9 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.7.1 — 2026-12-20
+- Le «Novità» sono nella Gestione e non più nella pagina iniziale.
+
 ## 2.7.0 — 2026-12-20
 - Le «Novità» si leggono dentro l'app, anche dalla pagina iniziale.
 - I codici di accesso possono avere 6 caratteri; «Genera codice» li crea da 6.

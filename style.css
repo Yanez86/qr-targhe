@@ -281,6 +281,7 @@ textarea { resize: vertical; }
 .badge { font-size: .8rem; font-weight: 700; background: var(--accent-soft); color: var(--accent-ink); border-radius: 999px; padding: 2px 10px; }
 .search { margin-bottom: 10px; }
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.toolbar .btn { white-space: nowrap; }
 .plates { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .plate-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px;
@@ -323,7 +324,7 @@ p.empty { text-align: center; padding: 32px 0; }
   .plate-row .actions { grid-column: 1 / -1; justify-content: flex-end; }
   .grid2 { grid-template-columns: 1fr; }
   .toolbar .spacer { flex-basis: 100%; height: 0; }
-  .toolbar .btn { flex: 1; }
+  .toolbar .btn { flex: 1 1 calc(50% - 4px); }
   .admin-head h2 { font-size: 1.25rem; }
 }
 @media (max-width: 380px) {

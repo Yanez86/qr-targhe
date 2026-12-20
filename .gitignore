@@ -3,3 +3,10 @@
 dati/
 data/
 db.json
+
+# Cloudflare: dipendenze, file preparati per la pubblicazione e prove locali
+cloudflare/node_modules/
+cloudflare/public/
+cloudflare/generato/
+cloudflare/.wrangler/
+cloudflare/.dev.vars

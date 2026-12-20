@@ -8,8 +8,9 @@
  *  - L'elenco completo (con i segreti, per gestione e stampa) è cifrato con una
  *    chiave derivata dalla password amministratore (PBKDF2-SHA256): il server non la conosce.
  *  - Codici di accesso: la chiave principale è cifrata una volta per ogni codice.
- * Lettura: il telefono manda al server il segreto del QR (e il codice); il server
- * verifica, registra l'accesso e restituisce targa, carta e PIN.
+ * Lettura: il telefono manda al server il segreto del QR (e la chiave ricavata dal
+ * codice di accesso); il server verifica, registra l'accesso e restituisce targa, carta e PIN.
+ * Il server può essere il NAS (server/server.mjs) oppure Cloudflare (cloudflare/worker.mjs).
  * Gestione: l'archivio si scrive con la chiave di gestione salvata sul dispositivo.
  */
 
@@ -238,6 +239,7 @@ function apiMessage(status, data) {
   if (status === 429) return `Troppi tentativi: riprova tra ${Math.max(1, Math.ceil((data?.retryAfter || 60) / 60))} minuti.`;
   if (status === 409 || status === 412) return "Conflitto: l'archivio è stato modificato da un altro dispositivo.";
   if (status === 413) return "L'archivio è troppo grande.";
+  if (status === 503 && data?.error === 'no_admin_token') return data.message || 'Sul server manca la chiave di gestione.';
   return data?.message || `Errore del server (${status}).`;
 }
 
@@ -290,7 +292,7 @@ const api = {
   },
 };
 
-/** Informazioni del server: versione e indirizzo pubblico da usare nei QR. */
+/** Informazioni del server: versione, indirizzo pubblico da usare nei QR, NAS o Cloudflare. */
 let serverInfo = null;
 async function loadServerInfo() {
   if (!serverInfo) {
@@ -509,12 +511,15 @@ async function showResult(k) {
   try {
     if (!parseSecret(k)) throw new UserError('QR non valido', 'Il codice letto non è un QR di questa app.');
     const device = await deviceInfo();
-    const ask = (code) => api.req('lookup', { method: 'POST', token: null, body: { k, device, ...(code ? { code } : {}) } });
+    const ask = (extra = {}) => api.req('lookup', { method: 'POST', token: null, body: { k, device, ...extra } });
     let data;
     try {
       data = await ask();
     } catch (e) {
       if (e.data?.error !== 'code_required') throw lookupError(e);
+      // il server indica sale e iterazioni: la chiave del codice (PBKDF2, lenta apposta) la calcola il telefono
+      const { salt, iter } = e.data;
+      const derive = typeof salt === 'string' && Number.isInteger(iter) && iter > 0 && iter <= 10000000;
       data = await askPassword({
         title: 'Codice di accesso',
         message: "Per vedere il PIN inserisci il tuo codice di accesso (te lo fornisce l'amministratore).",
@@ -524,7 +529,8 @@ async function showResult(k) {
           const code = normCode(input);
           if (!code) throw new Error('Inserisci il codice.');
           try {
-            return await ask(code);
+            // la chiave del codice; a un server di una versione precedente si manda il codice e la calcola lui
+            return await ask(derive ? { key: bytesToB64(await pbkdf2(code, b64ToBytes(salt), iter)) } : { code });
           } catch (err) {
             if (err.data?.error === 'code_invalid') throw new Error('Codice non valido o revocato.');
             throw lookupError(err);
@@ -813,8 +819,20 @@ function adminMessage(title, text, { retry = 'Riprova' } = {}) {
   adminPanel('message');
 }
 
+const SETUP_HELP = {
+  nas: 'Inserisci la <b>chiave di gestione</b>: è il valore <code>ADMIN_TOKEN</code> del file <code>.env</code> sul NAS. Resta salvata solo su questo dispositivo.',
+  cloudflare: 'Inserisci la <b>chiave di gestione</b>: è il segreto <code>ADMIN_TOKEN</code> del Worker su Cloudflare (Workers &amp; Pages → il Worker → Settings → Variables and Secrets). Resta salvata solo su questo dispositivo.',
+};
+
 function fillSetup(error = '') {
   const form = $('#form-setup');
+  const help = SETUP_HELP[serverInfo?.platform || 'nas'];
+  if (help) $('#setup-help').innerHTML = help;
+  if (!error && serverInfo && serverInfo.admin === false) {
+    error = serverInfo.platform === 'cloudflare'
+      ? 'Sul server manca la chiave di gestione: in Cloudflare aggiungi al Worker il segreto ADMIN_TOKEN, di almeno 20 caratteri (Settings → Variables and Secrets).'
+      : 'Sul server manca la chiave di gestione (ADMIN_TOKEN).';
+  }
   form.token.value = api.cfg?.token || '';
   $('#btn-setup-cancel').hidden = !api.cfg?.token;
   setFormError(form, error);
@@ -889,10 +907,14 @@ async function showAdmin() {
   showView('admin');
   const seq = ++adminSeq;
   if (!window.isSecureContext || !crypto.subtle) {
-    adminMessage('Serve una connessione sicura', "La gestione funziona solo aprendo l'app dal suo indirizzo https (quello del tunnel Cloudflare).");
+    adminMessage('Serve una connessione sicura', "La gestione funziona solo aprendo l'app dal suo indirizzo https pubblico.");
     return;
   }
-  if (!api.cfg?.token) { fillSetup(); return; }
+  if (!api.cfg?.token) {
+    await loadServerInfo();
+    if (seq === adminSeq) fillSetup();
+    return;
+  }
   if (!admin.index) adminPanel('loading');
   try {
     await loadServerInfo();
@@ -1252,6 +1274,15 @@ function actExport() {
   download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `qr-targhe-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
+/** Copia dell'archivio cifrato (db.json): per un backup, o per spostarlo su un'altra installazione. */
+async function actDownloadDb() {
+  try {
+    const remote = await withBusy('Download archivio…', () => api.getDb());
+    if (!remote) throw new Error('Archivio non trovato sul server.');
+    download(new Blob([JSON.stringify(remote.file, null, 1)], { type: 'application/json' }), `db-${new Date().toISOString().slice(0, 10)}.json`);
+  } catch (e) { handleActionError(e); }
+}
+
 function openSettings() {
   const dlg = $('#dlg-settings');
   $('[data-repo]', dlg).textContent = `Indirizzo nei QR: ${serverInfo?.publicUrl || APP_BASE}`;
@@ -1262,6 +1293,7 @@ function openSettings() {
   const run = (fn) => () => { dlg.close(); fn(); };
   act('reconnect').onclick = run(() => fillSetup());
   act('export').onclick = () => actExport();
+  act('download').onclick = () => actDownloadDb();
   act('admin-pw').onclick = run(async () => {
     const pw = await askNewPassword({ title: 'Nuova password amministratore', message: 'Andrà inserita di nuovo sugli altri dispositivi di gestione.', min: 8 });
     if (!pw) return;
@@ -1271,6 +1303,7 @@ function openSettings() {
     } catch (e) { handleActionError(e); }
   });
   act('codes').onclick = run(() => openCodes());
+  act('versions').onclick = run(() => openVersions());
   act('logout').onclick = run(async () => {
     const ok = await confirmBox({
       title: 'Uscire da questo dispositivo?',
@@ -1286,6 +1319,76 @@ function openSettings() {
     location.hash = '';
   });
   dlg.showModal();
+}
+
+/* ---------- versioni precedenti dell'archivio ---------- */
+
+const fmtWhen = (iso) => new Date(iso).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+function versionSummary(v) {
+  const n = Number(v.entries);
+  const c = Number(v.codes);
+  return [
+    Number.isFinite(n) ? (n === 1 ? '1 targa' : `${n} targhe`) : '',
+    !Number.isFinite(c) ? '' : c < 0 ? 'senza codici' : c === 1 ? '1 codice' : `${c} codici`,
+    `${Math.max(1, Math.round((v.bytes || 0) / 1024))} KB`,
+  ].filter(Boolean).join(' · ');
+}
+
+async function openVersions() {
+  const dlg = $('#dlg-versions');
+  const status = $('[data-status]', dlg);
+  const list = $('[data-list]', dlg);
+  status.textContent = 'Caricamento…';
+  list.innerHTML = '';
+  if (!dlg.open) dlg.showModal();
+  let versions = [];
+  try {
+    const data = await api.req('versioni');
+    versions = Array.isArray(data?.versions) ? data.versions : [];
+    status.textContent = versions.length
+      ? `${versions.length === 1 ? '1 versione precedente' : `${versions.length} versioni precedenti`}, la più recente in alto (il server ne conserva al massimo ${data.keep || versions.length}).`
+      : 'Nessuna versione precedente: compaiono dal secondo salvataggio in poi.';
+  } catch (e) {
+    status.textContent = e.status === 404 ? 'Questo server non conserva le versioni precedenti.' : (e.message || String(e));
+    return;
+  }
+  list.innerHTML = versions.map((v) => `<li data-id="${esc(v.id)}">
+      <span class="code">${esc(fmtWhen(v.saved))}</span>
+      <span class="code-note">${esc(versionSummary(v))}</span>
+      <span class="code-actions"><button type="button" class="btn small ghost" data-act="restore">Ripristina</button></span>
+    </li>`).join('');
+  list.onclick = async (e) => {
+    const row = e.target.closest('[data-id]');
+    if (!row || !e.target.closest('[data-act="restore"]')) return;
+    const v = versions.find((x) => String(x.id) === row.dataset.id);
+    if (!v) return;
+    dlg.close();
+    restoreVersion(v);
+  };
+}
+
+async function restoreVersion(v) {
+  const ok = await confirmBox({
+    title: `Ripristinare la versione del ${fmtWhen(v.saved)}?`,
+    message: "L'archivio tornerà com'era in quel momento: targhe, PIN, codici di accesso e password amministratore di allora. I QR stampati dopo quella data smettono di funzionare se la loro targa allora non c'era.\nLa versione attuale resta tra le precedenti.",
+    ok: 'Ripristina', danger: true,
+  });
+  if (!ok) { openVersions(); return; }
+  try {
+    await withBusy('Ripristino…', async () => {
+      const r = await api.req(`versioni/${encodeURIComponent(v.id)}`, { raw: true });
+      let obj;
+      try { obj = JSON.parse(r.text); } catch { throw new Error('La versione scelta non è leggibile.'); }
+      if (obj?.format !== APP || !obj.admin || !obj.entries) throw new Error('La versione scelta non è un archivio di QR Targhe.');
+      const cur = await api.getDb();
+      await api.putDb(obj, cur?.sha || null);
+    });
+    admin.index = null;
+    admin.selected.clear();
+    toast('Archivio ripristinato');
+    showAdmin();
+  } catch (e) { handleActionError(e); }
 }
 
 function codesStatus() {

@@ -1,0 +1,25 @@
+// QR Targhe su Cloudflare Workers: vedi «Pubblicare su Cloudflare» nel README della radice.
+// Prima di provare o pubblicare, node prepara.mjs copia l'app in public/.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "qr-targhe",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // niente indirizzi in più per le singole versioni: l'app ha un solo indirizzo
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // la pagina principale e l'API passano dal Worker; il resto (file dell'app) va diretto e non conta nei limiti
+    "run_worker_first": ["/", "/api/*"],
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ARCHIVIO", "class_name": "Archivio" }]
+  },
+  // sul piano gratuito i Durable Objects devono usare SQLite
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Archivio"] }],
+  "observability": { "enabled": false }
+}

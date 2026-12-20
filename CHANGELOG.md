@@ -2,6 +2,11 @@
 
 Versioni `MAGGIORE.MINORE.CORREZIONE`: la più recente è in alto.
 
+## 2.6.0 — 2026-12-20
+- L'app si può pubblicare anche su Cloudflare, gratis e senza NAS.
+- Nuove «Versioni precedenti» per tornare a un archivio salvato prima.
+- Nelle impostazioni si può scaricare una copia dell'archivio cifrato.
+
 ## 2.5.5 — 2026-12-17
 - Dopo la lettura il codice del QR non resta più nell'indirizzo della pagina.
 

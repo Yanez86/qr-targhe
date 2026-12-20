@@ -7,7 +7,7 @@ App web installabile sul telefono (PWA) per gestire **targa, codice carta e PIN*
 3. chi **fotografa il QR** vede codice carta e PIN, dopo aver inserito un **codice di accesso**;
 4. ogni lettura viene registrata nello **storico degli accessi**: data e ora, targa, codice usato, telefono.
 
-Gira su un **NAS con Docker Compose** ed è raggiungibile da fuori con un **tunnel Cloudflare**, senza aprire porte sul router.
+Gira su un **NAS con Docker Compose**, raggiungibile da fuori con un **tunnel Cloudflare** senza aprire porte sul router, oppure **gratis su Cloudflare Workers**, senza NAS (vedi [Pubblicare su Cloudflare](#pubblicare-su-cloudflare-gratis-senza-nas)). Stessa app e stesso archivio: si passa dall'una all'altra caricando `db.json`.
 
 Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
 
@@ -18,7 +18,7 @@ Versione attuale e novità: [CHANGELOG.md](CHANGELOG.md).
 
 - **Sul NAS** un piccolo server (Node.js, senza librerie esterne) pubblica l'app, conserva l'archivio e lo storico degli accessi nella cartella `dati`.
 - **L'archivio è cifrato**: l'elenco completo si apre solo con la password amministratore, che il server non conosce.
-- **Lettura di un QR**: il telefono manda al server il codice contenuto nel QR e il codice di accesso. Il server controlla il codice, **registra l'accesso** e solo dopo restituisce targa, codice carta e PIN. Se la registrazione non riesce, il PIN non viene mostrato.
+- **Lettura di un QR**: il telefono manda al server il codice contenuto nel QR e la chiave ricavata dal codice di accesso (il codice non lascia il telefono). Il server controlla il codice, **registra l'accesso** e solo dopo restituisce targa, codice carta e PIN. Se la registrazione non riesce, il PIN non viene mostrato.
 - **Cloudflare** porta il traffico https fino al NAS: l'indirizzo pubblico (es. `https://qr.tuodominio.it/`) è quello stampato nei QR.
 
 ---
@@ -133,6 +133,64 @@ La voce **Gestione** compare nel menu solo sui dispositivi collegati con la chia
 
 ---
 
+## Pubblicare su Cloudflare (gratis, senza NAS)
+
+Al posto del NAS il server può girare su **Cloudflare Workers** con il piano gratuito: niente Docker, tunnel o dominio. L'app è la stessa, con storico degli accessi, limiti ai tentativi e versioni precedenti; archivio e storico stanno in un database di Cloudflare (Durable Objects, con i dati in Europa occidentale).
+
+### Cosa serve
+- Un **account Cloudflare** gratuito: non serve una carta di credito.
+- Questo repository su GitHub (o una sua copia), da cui si pubblica con un pulsante.
+
+### 1. Prepara l'account Cloudflare
+1. Apri **Workers & Pages**: a destra, in **Account details**, trovi l'**Account ID** e il **Subdomain** (`qualcosa.workers.dev`).
+2. Con la matita accanto al sottodominio scegli un nome definitivo, ad esempio quello della tua azienda: l'app sarà su `https://qr-targhe.<sottodominio>.workers.dev/`, l'indirizzo che finisce **su tutte le etichette**.
+3. Crea il token per pubblicare: **Manage Account → Account API Tokens → Create Token**, modello **Edit Cloudflare Workers** (se non c'è, un token personalizzato con *Account → Workers Scripts → Edit*), limitato a questo account. Copialo: Cloudflare lo mostra una volta sola. È un token **dell'account**, non di una persona: continua a funzionare anche se chi l'ha creato lascia l'account.
+
+### 2. Collega GitHub
+Nel repository su GitHub apri **Settings → Secrets and variables → Actions → New repository secret** e aggiungi:
+
+| Nome | Valore |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | il token del punto 1.3 |
+| `CLOUDFLARE_ACCOUNT_ID` | l'Account ID del punto 1.1 |
+
+### 3. Pubblica
+In GitHub apri **Actions → Pubblica su Cloudflare → Run workflow**. Il nome del Worker è `qr-targhe`; per una prova usa un altro nome, ad esempio `qr-targhe-prova`, e alla fine elimina quel Worker in Cloudflare (*il Worker → Settings → Delete*: i suoi dati spariscono con lui).
+
+### 4. Chiave di gestione
+In Cloudflare apri **Workers & Pages → qr-targhe → Settings → Variables and Secrets → Add**: tipo **Secret**, nome `ADMIN_TOKEN`, valore di almeno 20 caratteri casuali (ad esempio generato da un gestore di password). Salva con **Deploy**. È la chiave di gestione: conservala in un posto sicuro.
+
+Facoltative, sempre lì come variabili di tipo *Text*: `PUBLIC_URL` (se usi un tuo dominio: l'indirizzo da mettere nei QR, con `https://` e `/` finale), `LOG_RETENTION_DAYS` (giorni di storico, predefinito 365), `HISTORY_KEEP` (versioni precedenti da conservare, predefinito 200). Le pubblicazioni successive non le toccano.
+
+### 5. Primo accesso
+Apri **`https://qr-targhe.<sottodominio>.workers.dev/#admin`**, inserisci la chiave di gestione e crea l'archivio, oppure carica un `db.json` esistente (ad esempio dalla cartella `dati` del NAS). Poi l'uso è quello descritto sotto.
+
+### Aggiornare
+Le versioni nuove si pubblicano rilanciando **Pubblica su Cloudflare** con lo stesso nome: archivio, storico, chiave di gestione e variabili restano.
+
+### Consegnare l'installazione a un'altra persona
+Se prepari l'installazione per qualcun altro: in Cloudflare invitalo da **Manage Account → Members → Invite** con il ruolo **Super Administrator**. Quando ha accettato, è lui a impostare la **sua** chiave di gestione (`ADMIN_TOKEN`) e a creare l'archivio con la **sua** password amministratore; poi tu esci dall'account (*Members → Remove*). Il token per pubblicare resta valido: chi gestisce il repository GitHub può ancora aggiornare l'app, finché il proprietario non lo revoca da *Account API Tokens*.
+
+### Limiti del piano gratuito
+- **100.000 richieste al giorno**: contano l'apertura della pagina e le chiamate al server (letture, salvataggi, storico), non i file dell'app. Per un'azienda sono moltissime; se un giorno si superano, per esempio per un attacco, l'app si ferma fino all'una di notte (mezzanotte UTC), senza costi.
+- **5 GB** di dati: anni di storico.
+- I dati sono di Cloudflare, nei suoi data center: va indicato nell'informativa privacy.
+
+### Prova sul computer
+Con Node.js 20 o successivo:
+
+```bash
+cd cloudflare && npm ci
+```
+
+```bash
+echo "ADMIN_TOKEN=una-chiave-di-prova-lunga-almeno-20" > .dev.vars && npm run dev
+```
+
+Poi apri <http://localhost:8787/>. I dati di prova restano in `cloudflare/.wrangler/` (si cancellano eliminando la cartella).
+
+---
+
 ## Uso quotidiano
 
 ### Targhe
@@ -167,7 +225,7 @@ Si può cercare, filtrare per esito ed **esportare in CSV**. Le letture vengono 
 **Privacy:** lo storico registra chi legge i PIN e quando. Va comunicato a chi usa l'app, con l'informativa privacy (in Italia vale anche l'art. 4 dello Statuto dei lavoratori).
 
 ### Impostazioni
-Indirizzo usato nei QR, cambio della chiave di gestione e della password amministratore, codici di accesso, **backup CSV** in chiaro, versione con le **Novità**, **Esci** (cancella chiave e password da quel dispositivo).
+Indirizzo usato nei QR, cambio della chiave di gestione e della password amministratore, codici di accesso, **backup** (CSV in chiaro, archivio cifrato `db.json`), **versioni precedenti** dell'archivio da ripristinare, versione con le **Novità**, **Esci** (cancella chiave e password da quel dispositivo).
 
 ---
 
@@ -198,7 +256,11 @@ Tutto è nella cartella `dati` del NAS:
 | `versioni/` | le ultime 200 versioni dell'archivio, una per salvataggio, per tornare indietro in caso di errore |
 | `accessi.jsonl` | storico degli accessi, una riga per lettura |
 
-Includi la cartella `dati` nei backup del NAS (es. Hyper Backup). Per ripristinare una versione precedente, a server fermo copia il file scelto da `versioni/` al posto di `db.json`.
+Includi la cartella `dati` nei backup del NAS (es. Hyper Backup).
+
+Per **tornare a una versione precedente** dell'archivio: Gestione → Impostazioni → **Versioni precedenti** → **Ripristina** (vale anche su Cloudflare). L'archivio torna com'era allora, con targhe, PIN, codici e password amministratore di quel momento; la versione attuale resta tra le precedenti. Sul NAS si può anche, a server fermo, copiare il file scelto da `versioni/` al posto di `db.json`.
+
+Su Cloudflare non c'è una cartella da copiare: per una copia fuori da Cloudflare usa Impostazioni → **Scarica archivio cifrato** (e **Esporta CSV** per l'elenco in chiaro).
 
 ## Aggiornare l'app
 
@@ -227,8 +289,11 @@ I componenti di terze parti mantengono le loro licenze, compatibili con la GPL v
 ## Struttura del progetto
 
 ```
-install.sh, aggiorna.sh    installazione e aggiornamento automatici
-server/server.mjs          server: file dell'app, archivio, lettura dei PIN, storico
+install.sh, aggiorna.sh    installazione e aggiornamento automatici sul NAS
+server/server.mjs          server per NAS: file dell'app, archivio, lettura dei PIN, storico
+cloudflare/                server per Cloudflare Workers con la stessa API (worker.mjs), configurazione
+                           (wrangler.jsonc), preparazione e pubblicazione (prepara.mjs, pubblica.mjs)
+.github/workflows/         «Pubblica su Cloudflare» (cloudflare.yml), avviato a mano
 Dockerfile                 immagine Docker (Node.js 22 Alpine)
 docker-compose.yml         app + tunnel Cloudflare (docker-compose.prova.yml: tunnel temporaneo)
 .env.example               modello della configurazione

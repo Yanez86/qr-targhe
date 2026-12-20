@@ -7,3 +7,5 @@ data
 .nojekyll
 docker-compose.yml
 .env.example
+cloudflare
+.github

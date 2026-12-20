@@ -1,0 +1,44 @@
+# Pubblica QR Targhe su Cloudflare Workers (vedi «Pubblicare su Cloudflare» nel README).
+# Si avvia a mano: Actions → «Pubblica su Cloudflare» → Run workflow.
+# Servono due segreti del repository (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN   token dell'account Cloudflare (Account API Tokens), modello «Edit Cloudflare Workers»
+#   CLOUDFLARE_ACCOUNT_ID  Account ID (Workers & Pages → Account details)
+name: Pubblica su Cloudflare
+
+on:
+  workflow_dispatch:
+    inputs:
+      nome:
+        description: "Nome del Worker: qr-targhe, oppure qr-targhe-prova per una copia di prova"
+        required: true
+        default: qr-targhe
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-${{ inputs.nome }}
+  cancel-in-progress: false
+
+jobs:
+  pubblica:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Installa Wrangler
+        working-directory: cloudflare
+        run: npm ci --no-audit --no-fund
+
+      - name: Pubblica
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NOME: ${{ inputs.nome }}
+        run: node pubblica.mjs --nome "$NOME"

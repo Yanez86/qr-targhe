@@ -150,7 +150,7 @@ if [ -f "$SRC/nas/docker-compose.yml" ]; then SRC="$SRC/nas"; fi
 for item in "$SRC"/* "$SRC"/.[!.]*; do
   [ -e "$item" ] || continue
   name="$(basename "$item")"
-  case "$name" in .git|.github|.gitignore|.nojekyll|CLAUDE.md|data|dati|.env) continue ;; esac
+  case "$name" in .git|.github|.gitignore|.nojekyll|CLAUDE.md|cloudflare|data|dati|.env) continue ;; esac
   if [ "$name" = install.sh ]; then
     # questo script potrebbe essere in esecuzione: lo sostituisco con una rinomina, non sovrascrivendolo
     cp "$item" "$DIR/.install.sh.nuovo" && mv -f "$DIR/.install.sh.nuovo" "$DIR/install.sh"

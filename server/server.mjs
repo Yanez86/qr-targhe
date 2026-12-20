@@ -5,9 +5,11 @@
  *  - serve l'app (solo i file elencati in STATIC_*)
  *  - conserva l'archivio cifrato db.json (stesso formato dell'app) con uno
  *    storico delle versioni precedenti
- *  - alla lettura di un QR verifica il codice di accesso, consegna targa,
- *    codice carta e PIN e registra l'accesso; se la registrazione non
- *    riesce, il PIN non viene consegnato
+ *  - alla lettura di un QR verifica il codice di accesso (o la chiave che il
+ *    telefono ne ricava), registra l'accesso e consegna targa, codice carta e
+ *    PIN; se la registrazione non riesce, il PIN non viene consegnato
+ *
+ * La stessa API la offre cloudflare/worker.mjs: una modifica va fatta in entrambi.
  *
  * Nessuna dipendenza esterna: solo moduli di Node.js (>= 20).
  */
@@ -92,6 +94,23 @@ const etagOf = (text) => `"${createHash('sha256').update(text).digest('hex').sli
 /** Cloudflare, quando comprime le risposte, trasforma l'ETag "x" in W/"x": per il confronto conta solo "x". */
 const sameVersion = (header) => !!header && String(header).trim().replace(/^W\//, '') === dbEtag;
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
+/** Versioni precedenti: versioni/db-2026-12-17T10-11-12-345Z.json */
+const VERSION_FILE = /^db-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.json$/;
+const versionDate = (f) => f.slice(3, -5).replace(/^(.{10}T\d{2})-(\d{2})-(\d{2})-(\d{3}Z)$/, '$1:$2:$3.$4');
+/** Dimensione, targhe e codici di una versione (-1 = codici disattivati): i file non cambiano, si leggono una volta sola. */
+const versionCache = new Map();
+async function versionInfo(f) {
+  if (versionCache.has(f)) return versionCache.get(f);
+  let info = null;
+  try {
+    const text = await fsp.readFile(path.join(HISTORY_DIR, f), 'utf8');
+    const obj = JSON.parse(text);
+    info = { bytes: Buffer.byteLength(text), entries: Object.keys(obj.entries || {}).length, codes: Array.isArray(obj.op?.wraps) ? obj.op.wraps.length : -1 };
+  } catch { return null; }
+  if (versionCache.size > 1000) versionCache.clear();
+  versionCache.set(f, info);
+  return info;
+}
 
 async function loadDb() {
   try {
@@ -372,9 +391,12 @@ async function apiLookup(req, res) {
     const op = db.op;
     if (op) {
       if (!Array.isArray(op.wraps)) return sendJson(res, 409, { error: 'old_format' });
-      const code = normCode(body.code);
-      if (!code) return sendJson(res, 401, { error: 'code_required' });
-      const cacheKey = `${op.salt}|${code}`;
+      // dalla 2.6.0 il telefono manda la chiave del codice (PBKDF2 con sale e iterazioni indicati qui sotto);
+      // le app aperte da prima dell'aggiornamento mandano ancora il codice
+      const keyB64 = typeof body.key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(body.key) ? body.key : '';
+      const code = keyB64 ? '' : normCode(body.code);
+      if (!keyB64 && !code) return sendJson(res, 401, { error: 'code_required', salt: op.salt, iter: op.iter });
+      const cacheKey = keyB64 ? `${op.salt}|#${keyB64}` : `${op.salt}|${code}`;
       let key = codeKeys.get(cacheKey); // solo codici già verificati: niente limiti né attese
       if (!key) {
         // limite anche per singolo QR: chi ha un'etichetta non può provare codici da tante reti diverse
@@ -382,11 +404,14 @@ async function apiLookup(req, res) {
         if (qrWait) return tooMany(res, qrWait);
         qrFailures.hit(id);
         qrHeld = id;
-        try {
-          key = await withKdfSlot(() => pbkdf2(code, fromB64(op.salt), op.iter));
-        } catch (e) {
-          if (e.busy) return sendJson(res, 503, { error: 'busy', retryAfter: 5 }, { 'Retry-After': '5' });
-          throw e;
+        if (keyB64) key = fromB64(keyB64);
+        else {
+          try {
+            key = await withKdfSlot(() => pbkdf2(code, fromB64(op.salt), op.iter));
+          } catch (e) {
+            if (e.busy) return sendJson(res, 503, { error: 'busy', retryAfter: 5 }, { 'Retry-After': '5' });
+            throw e;
+          }
         }
       }
       for (const w of op.wraps) {
@@ -419,7 +444,7 @@ async function api(req, res, url) {
   const route = `${req.method} ${url.pathname}`;
   switch (route) {
     case 'GET /api/health':
-      return sendJson(res, 200, { ok: true, version: VERSION, publicUrl: PUBLIC_URL || null, archive: !!db });
+      return sendJson(res, 200, { ok: true, version: VERSION, publicUrl: PUBLIC_URL || null, archive: !!db, admin: true, platform: 'nas' });
 
     case 'POST /api/lookup':
       return apiLookup(req, res);
@@ -456,8 +481,30 @@ async function api(req, res, url) {
       return sendJson(res, 200, { total: all.length, entries, retentionDays: LOG_RETENTION_DAYS });
     }
 
-    default:
+    case 'GET /api/versioni': {
+      if (!(await requireAdmin(req, res))) return;
+      const files = (await fsp.readdir(HISTORY_DIR).catch(() => [])).filter((f) => VERSION_FILE.test(f)).sort().reverse();
+      const versions = [];
+      for (const f of files) {
+        const info = await versionInfo(f);
+        if (info) versions.push({ id: f.slice(3, -5), saved: versionDate(f), ...info });
+      }
+      return sendJson(res, 200, { versions, keep: HISTORY_KEEP });
+    }
+
+    default: {
+      const vm = /^GET \/api\/versioni\/([0-9A-Za-z-]+)$/.exec(route);
+      if (vm) {
+        if (!(await requireAdmin(req, res))) return;
+        const name = `db-${vm[1]}.json`;
+        if (!VERSION_FILE.test(name)) return sendJson(res, 404, { error: 'not_found' });
+        let text;
+        try { text = await fsp.readFile(path.join(HISTORY_DIR, name), 'utf8'); } catch { return sendJson(res, 404, { error: 'not_found' }); }
+        res.writeHead(200, { ...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(text);
+      }
       return sendJson(res, url.pathname.startsWith('/api/') ? 404 : 405, { error: 'not_found' });
+    }
   }
 }
 
